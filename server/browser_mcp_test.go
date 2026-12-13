@@ -177,6 +177,27 @@ func TestDefaultEnabledSettingsAndScreenshotTimestampHeader(t *testing.T) {
 	if rec.Header().Get("X-Report-Screenshot-Timestamp") == "" {
 		t.Fatal("expected X-Report-Screenshot-Timestamp header when setting is unset (default true)")
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("wsPreview Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestPlaywrightStagePath(t *testing.T) {
+	final := "/workspace/findings/screenshots/finding-30-evidence-20261211T080428Z-85903b3f.png"
+	stage := playwrightStagePath(final)
+	if dir := filepath.ToSlash(filepath.Dir(stage)); dir != "/workspace/findings/screenshots" {
+		t.Fatalf("stage dir = %q, want final dir", dir)
+	}
+	base := filepath.Base(stage)
+	if !strings.HasPrefix(base, ".finding-30-evidence-20261211T080428Z-85903b3f-playwright-") {
+		t.Fatalf("stage base = %q, want hidden playwright prefix", base)
+	}
+	if !strings.HasSuffix(base, ".png") {
+		t.Fatalf("stage base = %q, want .png suffix", base)
+	}
+	if stage == final {
+		t.Fatal("stage path must differ from the final evidence path")
+	}
 }
 
 func TestAdaptSandboxMCPArgsAndEnv(t *testing.T) {
@@ -272,6 +293,42 @@ func TestAdaptSandboxMCPArgsAndEnv(t *testing.T) {
 	unchanged := applyBrowserMCPEnv("icp-query", []string{"LANG=C.UTF-8"})
 	if !reflect.DeepEqual(unchanged, []string{"LANG=C.UTF-8"}) {
 		t.Fatalf("non-browser MCP env changed: %v", unchanged)
+	}
+}
+
+func TestEnsureWindowShotViewport(t *testing.T) {
+	base := []string{"--browser", "chromium", "--no-sandbox"}
+	got := ensureWindowShotViewport(base)
+	want := []string{"--browser", "chromium", "--no-sandbox", "--viewport-size", "1440x813"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ensureWindowShotViewport(default) = %v, want %v", got, want)
+	}
+	// Idempotent once the viewport is present.
+	if again := ensureWindowShotViewport(got); !reflect.DeepEqual(again, want) {
+		t.Fatalf("ensureWindowShotViewport not idempotent: %v", again)
+	}
+	// Explicit viewport or window size wins, in either form.
+	for _, explicit := range [][]string{
+		{"--viewport-size", "1280,720"},
+		{"--viewport-size=1280,720"},
+		{"--window-size", "1280,720"},
+		{"--window-size=1280,720"},
+	} {
+		in := append(append([]string(nil), base...), explicit...)
+		if out := ensureWindowShotViewport(in); !reflect.DeepEqual(out, in) {
+			t.Fatalf("explicit size %v changed to %v", explicit, out)
+		}
+	}
+}
+
+func TestWindowShotWindowSizeEnv(t *testing.T) {
+	t.Setenv("ARTEX_SHOT_WINDOW_SIZE", "")
+	if got := windowShotWindowSize(); got != "" {
+		t.Fatalf("windowShotWindowSize(unset) = %q, want empty", got)
+	}
+	t.Setenv("ARTEX_SHOT_WINDOW_SIZE", " 1440x900 ")
+	if got := windowShotWindowSize(); got != "1440x900" {
+		t.Fatalf("windowShotWindowSize(set) = %q, want 1440x900", got)
 	}
 }
 

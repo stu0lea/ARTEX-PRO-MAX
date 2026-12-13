@@ -219,6 +219,9 @@ func newSandboxStdioMCPClient(ctx context.Context, mgr *sandbox.Manager, target 
 		sandboxProxyURL = stripURLCredentials(mgr.Config().ProxyURL)
 	}
 	adaptedArgs := adaptSandboxMCPArgs(args, sandboxProxyURL, nativeShot)
+	if server == browserMCPName && nativeShot {
+		adaptedArgs = ensureWindowShotViewport(adaptedArgs)
+	}
 	envSlice := applyBrowserMCPEnv(server, buildSandboxMCPEnv(mgr, env))
 	pidFile := ""
 	if nativeShot {
@@ -313,6 +316,25 @@ func adaptSandboxMCPArgs(args []string, sandboxProxyURL string, headed bool) []s
 		out = append(out, arg)
 	}
 	return out
+}
+
+// defaultWindowShotViewport keeps the page layout fixed for the whole
+// screenshot: Chromium starts at this viewport, so the window helper never
+// has to resize (and trigger a reflow) between Playwright's page capture and
+// the X11 window capture. 813px of page plus Chromium's ~87px chrome yields
+// a window close to 1440x900.
+const defaultWindowShotViewport = "1440x813"
+
+// ensureWindowShotViewport adds a fixed viewport unless the user already
+// configured one. Explicit --window-size is treated as an equivalent choice.
+func ensureWindowShotViewport(args []string) []string {
+	for _, arg := range args {
+		if arg == "--viewport-size" || strings.HasPrefix(arg, "--viewport-size=") ||
+			arg == "--window-size" || strings.HasPrefix(arg, "--window-size=") {
+			return args
+		}
+	}
+	return append(args, "--viewport-size", defaultWindowShotViewport)
 }
 
 // sandboxWindowShotSupported reports whether the target image can capture a
@@ -599,14 +621,11 @@ func (c *stdioMCPClient) windowShotActive() bool {
 		c.server == browserMCPName && c.mcpPIDFile != ""
 }
 
-// windowShotWindowSize keeps report images at one stable size. Override with
-// ARTEX_SHOT_WINDOW_SIZE (e.g. "1280x800"); a non-numeric value such as "off"
-// leaves the window as Playwright sized it.
+// windowShotWindowSize is an optional legacy override (e.g. "1280x800").
+// Window size normally comes from the fixed Playwright viewport set at launch,
+// so report screenshots never resize the page right before capturing it.
 func windowShotWindowSize() string {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_SHOT_WINDOW_SIZE")); v != "" {
-		return v
-	}
-	return "1440x900"
+	return strings.TrimSpace(os.Getenv("ARTEX_SHOT_WINDOW_SIZE"))
 }
 
 func (c *stdioMCPClient) parseToolResult(raw json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
@@ -632,26 +651,55 @@ func (c *stdioMCPClient) parseToolResult(raw json.RawMessage, tc *actool.ToolCon
 // an X11 capture of the same Chromium window. The result keeps Playwright's
 // success semantics while report images gain the real address bar.
 func (c *stdioMCPClient) callWindowScreenshot(ctx context.Context, name string, args any, argsMap map[string]any, tc *actool.ToolContext, savedScreenshot string) (actool.Result, error) {
-	isJSON, jsonPretty := c.jsonViewerState(ctx)
-	raw, err := c.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+	outPath := c.resolveContainerOutputPath(mcpStringArg(argsMap, "filename"))
+	// Playwright writes a page-only image first. Stage it under a hidden name
+	// so the final evidence path only ever appears after the window capture has
+	// atomically replaced it; otherwise a preview request can cache the bare
+	// page image before the address bar is added.
+	stagePath := playwrightStagePath(outPath)
+	stageArgs := make(map[string]any, len(argsMap))
+	for k, v := range argsMap {
+		stageArgs[k] = v
+	}
+	stageArgs["filename"] = stagePath
+	raw, err := c.call(ctx, "tools/call", map[string]any{"name": name, "arguments": stageArgs})
 	if err != nil {
+		c.removeStageScreenshot(ctx, stagePath)
 		return actool.Errorf("Error: " + err.Error()), nil
+	}
+	displayPath := c.displayOutputPath(outPath)
+	if displayPath == "" {
+		displayPath = mcpStringArg(argsMap, "filename")
+	}
+	if displayPath != "" {
+		raw = bytes.ReplaceAll(raw, []byte(stagePath), []byte(displayPath))
+		if stageDisplayPath := c.displayOutputPath(stagePath); stageDisplayPath != stagePath {
+			raw = bytes.ReplaceAll(raw, []byte(stageDisplayPath), []byte(displayPath))
+		}
 	}
 	res, parseErr := c.parseToolResult(raw, tc)
 	if parseErr != nil || res.IsError {
+		c.removeStageScreenshot(ctx, stagePath)
 		return res, parseErr
 	}
 
-	outPath := c.resolveContainerOutputPath(mcpStringArg(argsMap, "filename"))
-	env := []string{
-		"DISPLAY=" + sandbox.ContainerDisplay,
-		"ARTEX_SHOT_WINDOW_SIZE=" + windowShotWindowSize(),
+	// Read the page title and JSON viewer state after Playwright has produced
+	// the frame: the title is what the X11 helper uses to pick this page's
+	// window, and the same evaluate keeps the JSON toggle decision fresh.
+	pageState := c.shotPageState(ctx)
+	env := []string{"DISPLAY=" + sandbox.ContainerDisplay}
+	if size := windowShotWindowSize(); size != "" {
+		env = append(env, "ARTEX_SHOT_WINDOW_SIZE="+size)
+	}
+	env = append(env, "ARTEX_SHOT_REFERENCE="+stagePath)
+	if pageState.Title != "" {
+		env = append(env, "ARTEX_SHOT_EXPECT_TITLE="+pageState.Title)
 	}
 	// Chromium's JSON viewer keeps its Pretty-print toggle in a closed shadow
 	// root, so only real pointer input can flip it. The helper clicks it inside
 	// the X11 window right before the capture; skip when the document is
 	// already expanded so a re-shoot never toggles it back to one line.
-	if isJSON && !jsonPretty {
+	if pageState.IsJSON && !pageState.Pretty {
 		env = append(env, "ARTEX_SHOT_PRETTY_JSON=1")
 	}
 	capture := c.mgr.Exec(ctx, c.target, sandbox.ExecSpec{
@@ -661,7 +709,7 @@ func (c *stdioMCPClient) callWindowScreenshot(ctx context.Context, name string, 
 		Timeout: 30 * time.Second,
 	})
 	note := "\n[artex] Replaced the page-only image with a real Chromium window capture (browser chrome and address bar included)."
-	if isJSON && !jsonPretty {
+	if pageState.IsJSON && !pageState.Pretty {
 		note += " Enabled the browser's native JSON Pretty-print before the capture."
 	}
 	if savedScreenshot != "" {
@@ -672,13 +720,65 @@ func (c *stdioMCPClient) callWindowScreenshot(ctx context.Context, name string, 
 		if detail == "" {
 			detail = "unknown error"
 		}
-		note = "\n[artex] Real browser-window capture failed; the page-only screenshot was kept: " + detail
+		// Preserve the old fallback: keep the page-only image rather than
+		// losing the evidence entirely.
+		keep := c.mgr.Exec(ctx, c.target, sandbox.ExecSpec{
+			Cmd:     []string{"mv", "-f", "--", stagePath, outPath},
+			WorkDir: c.containerWorkDir,
+			Timeout: 10 * time.Second,
+		})
+		if keep.Err != nil || keep.ExitCode != 0 {
+			note = "\n[artex] Real browser-window capture failed and the page-only image could not be moved into place: " + detail
+		} else {
+			note = "\n[artex] Real browser-window capture failed; the page-only screenshot was kept: " + detail
+		}
 		if savedScreenshot != "" {
 			note += screenshotPathNote(savedScreenshot)
 		}
+	} else {
+		// The window script already wrote the final image atomically; the staged
+		// page screenshot is no longer needed.
+		summary := capture.Output
+		if strings.Contains(summary, "title=unverified") {
+			note += "\n[artex] Window title did not match the page title; the largest window of this browser process was captured."
+		}
+		if strings.Contains(summary, "stable=0") {
+			note += "\n[artex] The page was still animating when the window capture was taken."
+		}
+		c.removeStageScreenshot(ctx, stagePath)
 	}
 	res.Content = append(res.Content, llm.TextBlock(actool.Capture(tc, note)))
 	return res, nil
+}
+
+func (c *stdioMCPClient) removeStageScreenshot(ctx context.Context, stagePath string) {
+	if c == nil || c.mgr == nil || stagePath == "" {
+		return
+	}
+	c.mgr.Exec(ctx, c.target, sandbox.ExecSpec{
+		Cmd:     []string{"rm", "-f", "--", stagePath},
+		WorkDir: c.containerWorkDir,
+		Timeout: 10 * time.Second,
+	})
+}
+
+// playwrightStagePath keeps the temporary page-only screenshot next to the
+// final evidence file (so both live on the same filesystem for an atomic
+// rename) while hiding it from directory scans with a leading dot.
+func playwrightStagePath(finalPath string) string {
+	dir := path.Dir(finalPath)
+	base := path.Base(finalPath)
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	if ext == "" {
+		ext = ".png"
+	}
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		n := time.Now().UnixNano()
+		suffix = [4]byte{byte(n), byte(n >> 8), byte(n >> 16), byte(n >> 24)}
+	}
+	return path.Join(dir, fmt.Sprintf(".%s-playwright-%x%s", stem, suffix, ext))
 }
 
 var reportScreenshotNameRe = regexp.MustCompile(`(?i)^(finding-[0-9]+)-`)
@@ -741,22 +841,33 @@ func (c *stdioMCPClient) displayOutputPath(value string) string {
 	return clean
 }
 
-// jsonViewerState asks the page whether it is a JSON document and, if so,
-// whether Chromium's viewer already shows it expanded. Failures are treated as
-// "not JSON" so screenshots keep working exactly as before.
-func (c *stdioMCPClient) jsonViewerState(ctx context.Context) (isJSON, pretty bool) {
+type shotPageState struct {
+	Title  string
+	IsJSON bool
+	Pretty bool
+}
+
+// shotPageState reads the page title and JSON viewer state in one round trip.
+// The title lets the X11 helper select this page's window among several normal
+// windows in the same browser process; failures degrade to "no expectation" so
+// screenshots keep working exactly as before.
+func (c *stdioMCPClient) shotPageState(ctx context.Context) shotPageState {
 	const probe = `() => {
-		if (document.contentType !== "application/json") return "other";
-		const pre = document.querySelector("pre");
-		const text = (pre ? pre.textContent : (document.body ? document.body.innerText : "")) || "";
-		return text.trim().split("\n").length > 1 ? "pretty" : "compact";
+		const isJSON = document.contentType === "application/json";
+		let pretty = false;
+		if (isJSON) {
+			const pre = document.querySelector("pre");
+			const text = (pre ? pre.textContent : (document.body ? document.body.innerText : "")) || "";
+			pretty = text.trim().split("\n").length > 1;
+		}
+		return JSON.stringify({ title: document.title || "", json: isJSON, pretty: pretty });
 	}`
 	raw, err := c.call(ctx, "tools/call", map[string]any{
 		"name":      "browser_evaluate",
 		"arguments": map[string]any{"function": probe},
 	})
 	if err != nil {
-		return false, false
+		return shotPageState{}
 	}
 	var res struct {
 		Content []struct {
@@ -765,23 +876,25 @@ func (c *stdioMCPClient) jsonViewerState(ctx context.Context) (isJSON, pretty bo
 		} `json:"content"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
-		return false, false
+		return shotPageState{}
 	}
 	var text string
 	for _, blk := range res.Content {
 		text += blk.Text
 	}
-	state, ok := mcpResultString(text)
+	encoded, ok := mcpResultString(text)
 	if !ok {
-		return false, false
+		return shotPageState{}
 	}
-	switch state {
-	case "pretty":
-		return true, true
-	case "compact":
-		return true, false
+	var state struct {
+		Title  string `json:"title"`
+		IsJSON bool   `json:"json"`
+		Pretty bool   `json:"pretty"`
 	}
-	return false, false
+	if json.Unmarshal([]byte(encoded), &state) != nil {
+		return shotPageState{}
+	}
+	return shotPageState{Title: strings.TrimSpace(state.Title), IsJSON: state.IsJSON, Pretty: state.Pretty}
 }
 
 // mcpResultString decodes the value of the "### Result" section in a

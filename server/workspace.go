@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/internal/sandbox"
 )
+
 // Workspace file manager — browse / view / edit / download / upload / delete the
 // shared work dir (s.m.dir), where all agents write their artifacts. Every path is
 // confined to the work dir root (traversal via ".." is neutralised). All routes sit
@@ -274,6 +275,10 @@ func (s *Server) wsPreview(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Report-Screenshot-Timestamp", reportScreenshotTimestamp(fi.ModTime()))
 		}
 	}
+	// Evidence images may be overwritten in place (legacy evidence paths, or a
+	// retaken screenshot). Never let an intermediate version stick in a browser
+	// or intermediary cache.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", "inline; filename=\""+sanitizeFilename(filepath.Base(abs))+"\"")
 	http.ServeFile(w, r, abs)
 }

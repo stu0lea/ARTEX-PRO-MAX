@@ -1,6 +1,6 @@
 #!/bin/sh
 # Capture a real Chromium window (including browser chrome and address bar)
-# from the sandbox X11 display.
+# from the sandbox X11 display, and verify the result before publishing it.
 #
 # Usage:
 #   artex-browser-window-shot --self-test
@@ -12,7 +12,11 @@
 # Chromium window on the display is used instead.
 #
 # Env:
-#   ARTEX_SHOT_WINDOW_SIZE=1440x900  resize the window before capture
+#   ARTEX_SHOT_WINDOW_SIZE=1440x900  optional legacy resize before capture
+#   ARTEX_SHOT_EXPECT_TITLE=<title>  prefer the window whose title matches the
+#                                    page title read by the caller
+#   ARTEX_SHOT_REFERENCE=<png>       page-only screenshot used to reject a
+#                                    blank or wrong window (optional)
 #   ARTEX_SHOT_PRETTY_JSON=1         tick Chromium's JSON "Pretty-print" box
 #                                    before capture (only set for a compact
 #                                    application/json document)
@@ -35,6 +39,9 @@ wait_for_display() {
 if [ "${1:-}" = "--self-test" ]; then
   command -v xdotool >/dev/null 2>&1 || exit 4
   command -v import >/dev/null 2>&1 || exit 5
+  command -v identify >/dev/null 2>&1 || exit 8
+  command -v compare >/dev/null 2>&1 || exit 9
+  command -v flock >/dev/null 2>&1 || exit 10
   wait_for_display || exit 6
   exit 0
 fi
@@ -42,6 +49,12 @@ fi
 out="${1:?usage: artex-browser-window-shot <output.png> [mcp-pidfile]}"
 pidfile="${2:-}"
 mkdir -p "$(dirname "$out")"
+
+# One X display is shared by every MCP client in this sandbox. Serialize the
+# raise+capture window so worker A cannot activate its browser in the middle
+# of worker B's capture.
+exec 9>/tmp/.artex-shot.lock
+flock -w 20 9 || { echo "artex-browser-window-shot: display capture lock timeout" >&2; exit 11; }
 
 # Playwright launches Chromium below the MCP node process; the browser process
 # owns the X11 window (_NET_WM_PID). Walk the whole subtree.
@@ -68,49 +81,80 @@ window_is_normal() {
   esac
 }
 
+window_title() {
+  _t="$(xprop -id "$1" -notype _NET_WM_NAME 2>/dev/null | sed -n 's/^_NET_WM_NAME = "\(.*\)"$/\1/p' || true)"
+  if [ -z "$_t" ]; then
+    _t="$(xprop -id "$1" -notype WM_NAME 2>/dev/null | sed -n 's/^WM_NAME = "\(.*\)"$/\1/p' || true)"
+  fi
+  printf '%s' "$_t"
+}
+
+window_title_matches() {
+  _have="$(window_title "$1")"
+  [ "$_have" = "$2" ] && return 0
+  case "$_have" in
+    "$2 - "*) return 0 ;;
+  esac
+  return 1
+}
+
+emit_candidate() {
+  _dims="$(window_dims "$1" || true)"
+  [ -n "$_dims" ] || return 0
+  _w="${_dims% *}"
+  _h="${_dims#* }"
+  case "$_w" in ''|*[!0-9]*) return 0 ;; esac
+  case "$_h" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$_w" -ge 300 ] || return 0
+  [ "$_h" -ge 200 ] || return 0
+  window_is_normal "$1" || return 0
+  printf '%s %s\n' "$((_w * _h))" "$1"
+}
+
 # Print "area wid" for every visible, normally-typed window large enough to be
-# a real browser window and owned by $1 or one of its descendants.
+# a real browser window and owned by the given PID subtree (or every Chromium
+# window when no pidfile is available for manual debugging).
 candidate_windows() {
   _pid="$1"
-  for _owner in $_pid $(descendants "$_pid"); do
-    for _id in $(xdotool search --onlyvisible --pid "$_owner" 2>/dev/null || true); do
-      _dims="$(window_dims "$_id" || true)"
-      [ -n "$_dims" ] || continue
-      _w="${_dims% *}"
-      _h="${_dims#* }"
-      case "$_w" in ''|*[!0-9]*) continue ;; esac
-      case "$_h" in ''|*[!0-9]*) continue ;; esac
-      [ "$_w" -ge 300 ] || continue
-      [ "$_h" -ge 200 ] || continue
-      window_is_normal "$_id" || continue
-      printf '%s %s\n' "$((_w * _h))" "$_id"
+  if [ -n "$_pid" ]; then
+    for _owner in $_pid $(descendants "$_pid"); do
+      for _id in $(xdotool search --onlyvisible --pid "$_owner" 2>/dev/null || true); do
+        emit_candidate "$_id"
+      done
     done
-  done
+  else
+    for _id in $(xdotool search --onlyvisible --class chromium 2>/dev/null || true); do
+      emit_candidate "$_id"
+    done
+  fi
 }
 
-best_pid_window() {
-  candidate_windows "$1" | sort -rn | head -n 1 | awk '{ print $2 }'
-}
-
-best_chromium_window() {
-  _best=""
-  _best_area=0
-  for _id in $(xdotool search --onlyvisible --class chromium 2>/dev/null || true); do
-    _dims="$(window_dims "$_id" || true)"
-    [ -n "$_dims" ] || continue
-    _w="${_dims% *}"
-    _h="${_dims#* }"
-    case "$_w" in ''|*[!0-9]*) continue ;; esac
-    case "$_h" in ''|*[!0-9]*) continue ;; esac
-    [ "$_w" -ge 300 ] || continue
-    [ "$_h" -ge 200 ] || continue
-    _area=$((_w * _h))
-    if [ "$_area" -gt "$_best_area" ]; then
-      _best="$_id"
-      _best_area="$_area"
+# Print "<wid> <title-verified>" for the best candidate. A title match wins;
+# otherwise the largest normal window is returned with title-verified=0.
+pick_window() {
+  _pid="$1"
+  _want="$2"
+  _all="$(candidate_windows "$_pid" | sort -rn)"
+  [ -n "$_all" ] || return 1
+  if [ -n "$_want" ]; then
+    _match=""
+    while read -r _area _id; do
+      [ -n "$_id" ] || continue
+      if window_title_matches "$_id" "$_want"; then
+        _match="$_id"
+        break
+      fi
+    done <<EOF
+$_all
+EOF
+    if [ -n "$_match" ]; then
+      printf '%s 1\n' "$_match"
+      return 0
     fi
-  done
-  printf '%s' "$_best"
+    printf '%s 0\n' "$(printf '%s\n' "$_all" | head -n 1 | awk '{ print $2 }')"
+    return 0
+  fi
+  printf '%s 0\n' "$(printf '%s\n' "$_all" | head -n 1 | awk '{ print $2 }')"
 }
 
 mcp_pid=""
@@ -124,19 +168,44 @@ if [ -n "$pidfile" ]; then
   fi
 fi
 
+want_title="$(printf '%s' "${ARTEX_SHOT_EXPECT_TITLE:-}" | tr -d '\r\n')"
+
 wid=""
+title_verified=0
+fallback=""
 i=0
 while [ "$i" -lt 40 ]; do
-  if [ -n "$mcp_pid" ]; then
-    wid="$(best_pid_window "$mcp_pid" || true)"
-  else
-    wid="$(best_chromium_window || true)"
-  fi
-  [ -n "$wid" ] && break
+  picked="$(pick_window "$mcp_pid" "$want_title" 2>/dev/null || true)"
+  picked_wid="${picked%% *}"
+  picked_ok="${picked##* }"
+  case "$picked_wid" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$picked_ok" = "1" ]; then
+        wid="$picked_wid"
+        title_verified=1
+        break
+      fi
+      [ -n "$fallback" ] || fallback="$picked_wid"
+      if [ -z "$want_title" ]; then
+        wid="$fallback"
+        break
+      fi
+      # Give a late-loading page a moment to publish its final title before
+      # accepting the largest window as an unverified fallback.
+      if [ "$i" -ge 8 ]; then
+        wid="$fallback"
+        break
+      fi
+      ;;
+  esac
   i=$((i + 1))
   sleep 0.15
 done
-
+if [ -z "$wid" ]; then
+  wid="$fallback"
+  title_verified=0
+fi
 if [ -z "$wid" ]; then
   echo "artex-browser-window-shot: no visible Chromium window for pid ${mcp_pid:-<none>} (DISPLAY=${DISPLAY:-unset})" >&2
   exit 3
@@ -156,7 +225,7 @@ if [ -n "$size" ]; then
       _cur="$(window_dims "$wid" || true)"
       if [ "$_cur" != "$_w $_h" ]; then
         xdotool windowsize "$wid" "$_w" "$_h" 2>/dev/null || true
-        sleep 0.4
+        sleep 0.2
       fi
     fi
   fi
@@ -183,18 +252,82 @@ if [ "${ARTEX_SHOT_PRETTY_JSON:-}" = "1" ]; then
   fi
 fi
 
-tmp="${out}.tmp.$$"
+# Capture two frames a moment apart and require them to agree. This rejects
+# half-rendered pages and window-switch races; a small tolerance keeps caret
+# blink and sub-pixel antialiasing from triggering endless retries.
+ref="${ARTEX_SHOT_REFERENCE:-}"
+shot_dir="$(dirname "$out")"
+shot_base="$(basename "$out")"
+f1="$shot_dir/.$shot_base.f1.$$"
+f2="$shot_dir/.$shot_base.f2.$$"
+cleanup() { rm -f -- "$f1" "$f2"; }
+trap cleanup EXIT INT TERM
+
+capture_once() {
+  import -window "$wid" "png:$1" 2>/dev/null && [ -s "$1" ]
+}
+
+frame_dims() {
+  identify -format '%w %h' "$1" 2>/dev/null || true
+}
+
+valid_dims() {
+  _dims="$(frame_dims "$1")"
+  [ -n "$_dims" ] || return 1
+  _w="$(printf '%s' "$_dims" | awk '{ print $1 }')"
+  _h="$(printf '%s' "$_dims" | awk '{ print $2 }')"
+  case "$_w" in ''|*[!0-9]*) return 1 ;; esac
+  case "$_h" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$_w" -ge 300 ] && [ "$_h" -ge 200 ]
+}
+
+stable=0
 attempt=0
-while [ "$attempt" -lt 3 ]; do
-  if import -window "$wid" "png:$tmp" 2>/dev/null && [ -s "$tmp" ]; then
-    mv -f "$tmp" "$out"
-    echo "captured Chromium window $wid -> $out"
-    exit 0
+while [ "$attempt" -lt 6 ]; do
+  if capture_once "$f1" && { sleep 0.12; capture_once "$f2"; } && valid_dims "$f2"; then
+    _dims="$(frame_dims "$f2")"
+    _w="$(printf '%s' "$_dims" | awk '{ print $1 }')"
+    _h="$(printf '%s' "$_dims" | awk '{ print $2 }')"
+    diff_px="$(compare -metric AE "$f1" "$f2" null: 2>&1 || true)"
+    case "$diff_px" in
+      ''|*[!0-9]*) diff_px=999999999 ;;
+    esac
+    limit=$((_w * _h / 500))
+    if [ "$diff_px" -le "$limit" ]; then
+      stable=1
+      break
+    fi
   fi
   attempt=$((attempt + 1))
-  sleep 0.2
 done
 
-rm -f "$tmp"
-echo "artex-browser-window-shot: capture failed for window $wid" >&2
-exit 7
+if [ "$stable" -ne 1 ]; then
+  # Pages with a spinner or other endless animation never settle; keep a real
+  # frame rather than losing the address-bar capture, and report stable=0.
+  capture_once "$f2" && valid_dims "$f2" || {
+    echo "artex-browser-window-shot: capture failed for window $wid" >&2
+    exit 7
+  }
+fi
+
+if [ -n "$ref" ] && [ -s "$ref" ]; then
+  ref_sd="$(identify -format '%[fx:standard_deviation]' "$ref" 2>/dev/null || echo 0)"
+  cap_sd="$(identify -format '%[fx:standard_deviation]' "$f2" 2>/dev/null || echo 0)"
+  if awk -v r="$ref_sd" -v c="$cap_sd" 'BEGIN { exit !(r > 0.02 && c < 0.004) }'; then
+    echo "artex-browser-window-shot: capture looks blank while the page has content (ref_sd=$ref_sd cap_sd=$cap_sd)" >&2
+    exit 12
+  fi
+fi
+
+mv -f -- "$f2" "$out"
+
+if [ -n "$want_title" ]; then
+  if [ "$title_verified" -eq 1 ]; then
+    title_state="verified"
+  else
+    title_state="unverified"
+  fi
+else
+  title_state="skipped"
+fi
+echo "captured window=$wid title=$title_state stable=$stable -> $out"

@@ -39,7 +39,10 @@ function AuthenticatedImage({ src, alt, ...props }: React.ImgHTMLAttributes<HTML
 
     const token = auth.getToken();
     setCaptureTimestamp(null);
-    apiFetch(imageSrc, {
+    const requestURL = new URL(imageSrc, window.location.origin);
+    requestURL.searchParams.set("_v", String(Date.now()));
+    apiFetch(requestURL.toString(), {
+      cache: "no-store",
       credentials: "same-origin",
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     })
