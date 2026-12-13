@@ -29,12 +29,17 @@
 ```bash
 git fetch upstream --tags
 git switch -c dev-0.3.40 v0.3.40
+git merge upstream/main   # 上游在发布后还提交过补丁时，先把这些补丁带进来
 git merge dev-0.3.39   # 冲突集中在这里处理
 ```
 
 ## 同步注意
 
-- 跟上游标签，不要跟 `upstream/main`：上游的 `main` 可能落后于最新标签。
+- 分支和标签都要拉（`git fetch upstream --tags --prune`）：标签用来标定"基于哪个
+  正式版"，分支用来拿发布后的补丁提交。上游的 `main` 在打标签后仍会前进，例如
+  `v0.3.39` 之后还有 `c556195`。
+- 合并以 `upstream/main` 为准（它包含标签之后的热修复），并在 `CHANGELOG.md`
+  写明基线标签，必要时补上额外提交号或 SHA。
 - 不要复用上游已用过的版本号（如 `v0.3.40`），否则同仓库内两个来源的同名标签
   无法共存，`git fetch upstream --tags` 会冲突。
 
