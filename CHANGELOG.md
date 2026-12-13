@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **Windows Docker 一键安装脚本**：新增 `install.bat`，自动检查 Docker Desktop/Compose v2、从 `.env.example` 生成并补全 `.env`（数据库密码、数据目录、内部令牌）、关闭仅 Linux 可用的透明网关，随后执行 `docker compose up -d` 并等待控制台就绪；支持 `/no-start` 只准备配置。README 补充 Windows 首次部署说明。
+
 ## [0.3.40] - 2026-12-14
 
 首个二次开发功能发布，基于上游 `v0.3.39`（`main` @ `c556195`）。本版本相对上游 `v0.3.39` 新增以下能力。

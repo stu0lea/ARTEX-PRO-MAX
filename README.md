@@ -130,7 +130,7 @@ cd ARTEX
 
 装好后打开 **http://localhost:8787**（首次进入 `/setup` 设置管理员密码）。
 
-> Windows 无法直接运行 `./install.sh` / `./update.sh`（Bash 脚本）。请在 Docker Desktop 中按下方「方式二」手动执行 Compose 命令；Windows 上不启用透明网关，保持 `COMPOSE_PROFILES` 为空、`ARTEX_GATEWAY_ENABLED=false`。旧版 `.env` 残留的 `ARTEX_SANDBOX_TRANSPARENT=true` 不会在 Compose 中生效。
+> Windows 无法直接运行 `./install.sh` / `./update.sh`（Bash 脚本），请使用仓库根目录的 `install.bat`（见下方「Windows（Docker Desktop）」）。Windows 上不启用透明网关，保持 `COMPOSE_PROFILES` 为空、`ARTEX_GATEWAY_ENABLED=false`；旧版 `.env` 残留的 `ARTEX_SANDBOX_TRANSPARENT=true` 不会在 Compose 中生效。
 
 ### 方式二：Docker Compose（手动）
 
@@ -143,6 +143,22 @@ docker compose up -d          # 启动 postgres + docker-socket-proxy + artex（
 ```
 
 > 透明网关（`artex-gateway`）依赖 Linux 宿主机网络栈与 `/dev/net/tun`，由 Compose profile 控制：Linux 下 `./install.sh` / `./update.sh` 会自动写入 `COMPOSE_PROFILES=gateway` 与 `ARTEX_GATEWAY_ENABLED=true`；手动 Compose 部署需在 `.env` 自行设置这两项。Windows / macOS 保持 `COMPOSE_PROFILES` 为空、`ARTEX_GATEWAY_ENABLED=false`。
+
+#### Windows（Docker Desktop）
+
+Windows 不能运行 Bash 脚本，使用仓库根目录的 `install.bat`（与 `install.sh` 对应）：
+
+```powershell
+git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
+cd ARTEX-PRO-MAX
+.\install.bat
+```
+
+脚本会检查 Docker Desktop 与 Compose v2、从 `.env.example` 生成 `.env`（已存在时只补全缺失项）、自动生成 `POSTGRES_PASSWORD` / `ARTEX_DOCKER_PROXY_TOKEN` / `ARTEX_GATEWAY_TOKEN`、写入 `ARTEX_HOST_DATA_DIR`、关闭透明网关，然后执行 `docker compose up -d` 并等待 `http://localhost:8787` 就绪。只准备配置、暂不启动容器可运行 `.\install.bat /no-start`。
+
+> Windows 更新用 `docker compose pull` + `docker compose up -d --remove-orphans`，不能运行 `./update.sh`。首次会拉取约 3GB 镜像，Docker Hub 直连慢时先在 Docker Desktop 的 Settings → Resources → Proxies 配置代理。
+
+手动方式（不使用脚本）等价步骤：复制 `.env.example` 为 `.env`，填好 `POSTGRES_PASSWORD`、`ARTEX_HOST_DATA_DIR`（如 `D:/ARTEX/data`）与 `ARTEX_DOCKER_PROXY_TOKEN`，再执行 `docker compose up -d`。
 
 镜像均支持 `linux/amd64` 与 `linux/arm64`：`stu0leasec/artex-pro-max:<tag>` + `stu0leasec/artex-pro-max-gateway:<tag>` + `stu0leasec/artex-pro-max-sandbox:<tag>`（默认 `latest`）。
 

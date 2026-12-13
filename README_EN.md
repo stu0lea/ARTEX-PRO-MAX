@@ -127,7 +127,7 @@ Non-interactive installation is also supported:
 
 Once started, open **http://localhost:8787** (first visit redirects to `/setup` to set the administrator password).
 
-> Windows cannot run `./install.sh` / `./update.sh` directly (Bash scripts). Use Docker Desktop with the manual Compose flow below; keep `COMPOSE_PROFILES` empty and `ARTEX_GATEWAY_ENABLED=false` because the transparent gateway is Linux-only. A stale `ARTEX_SANDBOX_TRANSPARENT=true` in an older `.env` is ignored by Compose.
+> Windows cannot run `./install.sh` / `./update.sh` directly (Bash scripts). Use `install.bat` in the repository root (see "Windows (Docker Desktop)" below); keep `COMPOSE_PROFILES` empty and `ARTEX_GATEWAY_ENABLED=false` because the transparent gateway is Linux-only. A stale `ARTEX_SANDBOX_TRANSPARENT=true` in an older `.env` is ignored by Compose.
 
 ### Option 2: Docker Compose (Manual)
 
@@ -140,6 +140,22 @@ docker compose up -d          # Starts postgres + docker-socket-proxy + artex (a
 ```
 
 > The transparent gateway (`artex-gateway`) requires a Linux host network stack and `/dev/net/tun` and is controlled by a Compose profile. On Linux, `./install.sh` / `./update.sh` set `COMPOSE_PROFILES=gateway` and `ARTEX_GATEWAY_ENABLED=true` automatically; for manual Compose deployments set both yourself. On Windows / macOS keep `COMPOSE_PROFILES` empty and `ARTEX_GATEWAY_ENABLED=false`.
+
+#### Windows (Docker Desktop)
+
+Windows cannot run the Bash scripts. Use `install.bat` in the repository root (the counterpart of `install.sh`):
+
+```powershell
+git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
+cd ARTEX-PRO-MAX
+.\install.bat
+```
+
+The script checks Docker Desktop and Compose v2, creates `.env` from `.env.example` (or fills in only the missing keys when it already exists), generates `POSTGRES_PASSWORD`, `ARTEX_DOCKER_PROXY_TOKEN` and `ARTEX_GATEWAY_TOKEN`, sets `ARTEX_HOST_DATA_DIR`, disables the Linux-only transparent gateway, then runs `docker compose up -d` and waits for `http://localhost:8787`. Use `.\install.bat /no-start` to prepare the configuration without starting containers.
+
+> On Windows, update with `docker compose pull` + `docker compose up -d --remove-orphans`; do not run `./update.sh`. The first start pulls roughly 3 GB of images; if Docker Hub is slow, configure a proxy or registry mirror in Docker Desktop under Settings → Resources → Proxies.
+
+Manual equivalent: copy `.env.example` to `.env`, set `POSTGRES_PASSWORD`, `ARTEX_HOST_DATA_DIR` (for example `D:/ARTEX/data`) and `ARTEX_DOCKER_PROXY_TOKEN`, then run `docker compose up -d`.
 
 All images support `linux/amd64` and `linux/arm64`: `stu0leasec/artex-pro-max:<tag>` + `stu0leasec/artex-pro-max-gateway:<tag>` + `stu0leasec/artex-pro-max-sandbox:<tag>` (default `latest`).
 
