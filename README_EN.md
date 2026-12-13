@@ -258,7 +258,7 @@ curl --fail http://127.0.0.1:8787/api/health
 docker compose logs --tail=50 artex
 ```
 
-Keep the original deployment directory and Compose project name so `./data`, `./skills`, and the PostgreSQL volume remain attached. After migration, ARTEX checks this repository's Releases for online updates (versions increase from `v0.3.35`).
+Keep the original deployment directory and Compose project name so `./data`, `./skills`, and the PostgreSQL volume remain attached. After migration, ARTEX checks this repository's Releases for online updates (versions start at `v0.3.36`; current latest is `v0.3.39`).
 
 For an initial binary-only migration of an existing ARM64 container (e.g. `artex-artex-1`), verify the downloaded zip against `SHA256SUMS`, back up `/app/artex`, and replace it:
 
