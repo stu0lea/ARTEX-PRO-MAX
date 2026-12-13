@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "已存在的正式版本标签，例如 v0.3.15"
+        description: "已存在的正式版本标签，例如 v0.3.39.1（四段式：上游 x.y.z + 本仓库修订号）"
         required: true
         type: string
   push:
@@ -29,8 +29,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
           ARTEX_DOCKER_IMAGE: ${{ vars.ARTEX_DOCKER_IMAGE }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "正式版本必须是 v主版本.次版本.修订号，例如 v0.3.15" >&2
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "正式版本必须是 v主版本.次版本.修订号[.fork修订号]，例如 v0.3.39 或 v0.3.39.1" >&2
             exit 1
           fi
           if [[ ! "$ARTEX_DOCKER_IMAGE" =~ ^[a-z0-9][a-z0-9_-]*/[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
@@ -208,6 +208,9 @@ jobs:
   # 直接依赖发布 job，保证 ZIP、校验文件和镜像全部发布成功后才更新 Demo。
   demo:
     needs: [prepare, release]
+    # 未配置 Vercel 的项目把仓库变量 ENABLE_DEMO 设为 false（或不设置）即可跳过，
+    # 不影响 Release 与镜像发布。
+    if: ${{ vars.ENABLE_DEMO == 'true' }}
     uses: ./.github/workflows/demo.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
