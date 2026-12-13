@@ -20,7 +20,7 @@ services:
   # 强制非 root、无特权、禁用宿主机命名空间、受限数据目录挂载，且仅允许操作 artex-sbx-* 沙箱容器。
   # 本服务仅挂载 artex-internal 网络，不接入 artex-sandbox，也不对宿主机公布 2375 端口。
   docker-socket-proxy:
-    image: ${ARTEX_IMAGE:-ruoji6/artex}:${ARTEX_TAG:-latest}
+    image: ${ARTEX_IMAGE:-stu0leasec/artex-pro-max}:${ARTEX_TAG:-latest}
     entrypoint: ["/app/artex"]
     command: ["docker-proxy"]
     environment:
@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
 
   artex:
-    image: ${ARTEX_IMAGE:-ruoji6/artex}:${ARTEX_TAG:-latest}
+    image: ${ARTEX_IMAGE:-stu0leasec/artex-pro-max}:${ARTEX_TAG:-latest}
     depends_on:
       postgres:
         condition: service_healthy
@@ -80,7 +80,7 @@ services:
       ARTEX_SANDBOX_MODE: ${ARTEX_SANDBOX_MODE:-docker}
       ARTEX_DOCKER_HOST: ${ARTEX_DOCKER_HOST:-http://docker-socket-proxy:2375}
       ARTEX_DOCKER_PROXY_TOKEN: ${ARTEX_DOCKER_PROXY_TOKEN:-}
-      ARTEX_SANDBOX_IMAGE: ${ARTEX_SANDBOX_IMAGE:-ruoji6/artex-sandbox:latest}
+      ARTEX_SANDBOX_IMAGE: ${ARTEX_SANDBOX_IMAGE:-stu0leasec/artex-pro-max-sandbox:latest}
       ARTEX_SANDBOX_NETWORK: ${ARTEX_SANDBOX_NETWORK:-artex-sandbox}
       ARTEX_SANDBOX_RUNTIME: ${ARTEX_SANDBOX_RUNTIME:-}
       # auto 自动探测 artex-sandbox 网桥网关地址（如 http://172.30.0.1:8788），兼容 enable_icc=false
@@ -99,7 +99,9 @@ services:
       # 宿主机局域网地址。这些地址上的其他端口仍可扫描；:8787 / :8788 由抓包代理拒绝，避免沙箱借代理回连管理口。
       ARTEX_PROXY_PROTECT_IPS: ${ARTEX_PROXY_PROTECT_IPS:-}
       # 全流量透明代理网关配置（#218 Phase 3：与 artex-gateway 共享鉴权令牌）
-      ARTEX_SANDBOX_TRANSPARENT: ${ARTEX_SANDBOX_TRANSPARENT:-true}
+      # 透明模式依赖 artex-gateway（Linux 专用）。以 ARTEX_GATEWAY_ENABLED 为准，
+      # 避免 Windows 上旧 .env 残留的 ARTEX_SANDBOX_TRANSPARENT=true 误开导致沙箱 DNS 失效。
+      ARTEX_SANDBOX_TRANSPARENT: ${ARTEX_GATEWAY_ENABLED:-false}
       ARTEX_SANDBOX_DNS: ${ARTEX_SANDBOX_DNS:-}
       ARTEX_GATEWAY_TOKEN: ${ARTEX_GATEWAY_TOKEN:-}
     ports:
@@ -125,8 +127,10 @@ services:
 
   # 独立透明代理网关（#218 Phase 3）：仅本容器持有 CAP_NET_ADMIN，接管 artex-sandbox 网桥的
   # 全部 TCP / DNS / UDP 流量并阻断直连外网 NAT，沙箱容器继续保持非 root + CapDrop: ALL。
+  # 依赖 Linux 宿主机网络栈与 /dev/net/tun；Windows / macOS 不启用该 profile。
   artex-gateway:
-    image: ${ARTEX_GATEWAY_IMAGE:-ruoji6/artex-gateway}:${ARTEX_TAG:-latest}
+    image: ${ARTEX_GATEWAY_IMAGE:-stu0leasec/artex-pro-max-gateway}:${ARTEX_TAG:-latest}
+    profiles: ["gateway"]
     build:
       context: .
       dockerfile: Dockerfile.gateway

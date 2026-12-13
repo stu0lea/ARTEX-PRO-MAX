@@ -347,7 +347,7 @@ export function SandboxCard() {
                 <Input
                   value={image}
                   onChange={(e) => setImage(e.target.value)}
-                  placeholder="ruoji6/artex-sandbox:latest"
+                  placeholder="stu0leasec/artex-pro-max-sandbox:latest"
                 />
               </div>
               <div className="space-y-1">

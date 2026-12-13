@@ -113,14 +113,14 @@ Demo 只运行 `web/` 前端，构建时启用 `NEXT_PUBLIC_MOCK=1`，不需要 
 ### 方式一：一键安装脚本（推荐）
 
 ```bash
-git clone https://github.com/RuoJi6/ARTEX.git
+git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
 cd ARTEX
 ./install.sh
 ```
 
 脚本提供 Docker 部署与本地编译两种方式：
 
-- **① Docker 部署（推荐）**：对应 `docker-compose.yml`，包含 `postgres` + `docker-socket-proxy` + `artex` + `artex-gateway`（TUN/netstack 透明网关）+ 动态拉起的 `artex-sandbox` 非 root 沙箱容器。脚本会自动填写 `ARTEX_HOST_DATA_DIR`、`ARTEX_GATEWAY_TOKEN` 与随机 `POSTGRES_PASSWORD`。
+- **① Docker 部署（推荐）**：对应 `docker-compose.yml`，包含 `postgres` + `docker-socket-proxy` + `artex` + 动态拉起的 `artex-sandbox` 非 root 沙箱容器；Linux 下额外启用 `artex-gateway`（TUN/netstack 透明网关）。脚本会自动填写 `ARTEX_HOST_DATA_DIR`、`ARTEX_GATEWAY_TOKEN` 与随机 `POSTGRES_PASSWORD`。
 - **② 本地运行**：选数据库（连已有 / 用 Docker 起一个）→ 生成 `config.json` → `go` 编译内嵌单二进制 → 启动。
 
 也支持非交互参数直接安装：
@@ -130,17 +130,22 @@ cd ARTEX
 
 装好后打开 **http://localhost:8787**（首次进入 `/setup` 设置管理员密码）。
 
+> Windows 无法直接运行 `./install.sh` / `./update.sh`（Bash 脚本）。请在 Docker Desktop 中按下方「方式二」手动执行 Compose 命令；Windows 上不启用透明网关，保持 `COMPOSE_PROFILES` 为空、`ARTEX_GATEWAY_ENABLED=false`。旧版 `.env` 残留的 `ARTEX_SANDBOX_TRANSPARENT=true` 不会在 Compose 中生效。
+
 ### 方式二：Docker Compose（手动）
 
 ```bash
-git clone https://github.com/RuoJi6/ARTEX.git
+git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
 cd ARTEX
-cp .env.example .env          # 填 POSTGRES_PASSWORD、ARTEX_HOST_DATA_DIR、ARTEX_GATEWAY_TOKEN
-docker compose up -d          # 启动 postgres + docker-socket-proxy + artex + artex-gateway
+cp .env.example .env          # 填 POSTGRES_PASSWORD、ARTEX_HOST_DATA_DIR（Linux 需透明网关时再加 COMPOSE_PROFILES=gateway / ARTEX_GATEWAY_TOKEN）
+docker compose up -d          # 启动 postgres + docker-socket-proxy + artex（Linux 下 profile 启用后追加 artex-gateway）
 # → http://localhost:8787
 ```
 
-镜像均支持 `linux/amd64` 与 `linux/arm64`：`ruoji6/artex:<tag>` + `ruoji6/artex-gateway:<tag>` + `ruoji6/artex-sandbox:<tag>`（默认 `latest`）。
+> 透明网关（`artex-gateway`）依赖 Linux 宿主机网络栈与 `/dev/net/tun`，由 Compose profile 控制：Linux 下 `./install.sh` / `./update.sh` 会自动写入 `COMPOSE_PROFILES=gateway` 与 `ARTEX_GATEWAY_ENABLED=true`；手动 Compose 部署需在 `.env` 自行设置这两项。Windows / macOS 保持 `COMPOSE_PROFILES` 为空、`ARTEX_GATEWAY_ENABLED=false`。
+
+镜像均支持 `linux/amd64` 与 `linux/arm64`：`stu0leasec/artex-pro-max:<tag>` + `stu0leasec/artex-pro-max-gateway:<tag>` + `stu0leasec/artex-pro-max-sandbox:<tag>`（默认 `latest`）。
+
 #### 内存与进程保护
 
 - **Compose 容器**：`artex` 默认最多使用 **4 GiB 内存、512 个进程/线程**，并禁用容器 swap；PostgreSQL 不受这两个上限限制。通过 `.env` 的 `ARTEX_MEMORY_LIMIT`、`ARTEX_PIDS_LIMIT` 调整。小内存 VPS 应调低内存上限，给宿主机、数据库和其他服务留出余量。更新 Compose 或 `.env` 后，运行 `docker compose up -d artex` 重建容器；只热更新程序不会改变容器限制。
@@ -155,7 +160,7 @@ docker compose up -d          # 启动 postgres + docker-socket-proxy + artex + 
 
 ### 方式三：下载预编译二进制（Releases）
 
-到本仓库的 [Releases](https://github.com/RuoJi6/ARTEX/releases) 下载对应平台的 zip，解压后得到 `artex` + `start.sh`（Windows 为 `start.bat`）+ `skills/` + `config.example.json`。Linux ARM64（包括 ARM64 Kali）选择 `linux-arm64`，x86_64 选择 `linux-amd64`：
+到本仓库的 [Releases](https://github.com/stu0lea/ARTEX-PRO-MAX/releases) 下载对应平台的 zip，解压后得到 `artex` + `start.sh`（Windows 为 `start.bat`）+ `skills/` + `config.example.json`。Linux ARM64（包括 ARM64 Kali）选择 `linux-arm64`，x86_64 选择 `linux-amd64`：
 
 ```bash
 cp config.example.json config.json   # 填好 database 连接
@@ -310,12 +315,14 @@ cd ARTEX
 ```bash
 cd ARTEX
 git pull                       # 更新 compose / 脚本（可选）
-docker compose pull && docker pull "${ARTEX_SANDBOX_IMAGE:-ruoji6/artex-sandbox:latest}"
+docker compose pull && docker pull "${ARTEX_SANDBOX_IMAGE:-stu0leasec/artex-pro-max-sandbox:latest}"
 docker compose up -d --remove-orphans
 ```
+> Linux 上如继续使用透明网关，请确认 `.env` 中 `COMPOSE_PROFILES=gateway` 与 `ARTEX_GATEWAY_ENABLED=true`（`./update.sh` 会自动维护）；Windows / macOS 保持 `COMPOSE_PROFILES` 为空、`ARTEX_GATEWAY_ENABLED=false`。
+
 ### 方式四：预编译二进制（Releases）
 
-到 [Releases](https://github.com/RuoJi6/ARTEX/releases) 下载新版本 zip，停掉旧进程后覆盖 `artex` 与 `skills/`（保留你的 `config.json` 与 `data/`），重启即可：
+到 [Releases](https://github.com/stu0lea/ARTEX-PRO-MAX/releases) 下载新版本 zip，停掉旧进程后覆盖 `artex` 与 `skills/`（保留你的 `config.json` 与 `data/`），重启即可：
 
 ```bash
 cp -r <解压目录>/skills ./ && cp <解压目录>/artex ./

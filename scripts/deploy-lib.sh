@@ -225,17 +225,17 @@ unpin_rollback_env(){
   cur="$(env_get ARTEX_IMAGE "$file")"
   if is_rollback_image_ref "$cur"; then
     up="$(env_get ARTEX_UPSTREAM_IMAGE "$file")"
-    env_set ARTEX_IMAGE "${up:-ruoji6/artex}" "$file"
+    env_set ARTEX_IMAGE "${up:-stu0leasec/artex-pro-max}" "$file"
   fi
   cur="$(env_get ARTEX_GATEWAY_IMAGE "$file")"
   if is_rollback_image_ref "$cur"; then
     up="$(env_get ARTEX_UPSTREAM_GATEWAY_IMAGE "$file")"
-    env_set ARTEX_GATEWAY_IMAGE "${up:-ruoji6/artex-gateway}" "$file"
+    env_set ARTEX_GATEWAY_IMAGE "${up:-stu0leasec/artex-pro-max-gateway}" "$file"
   fi
   cur="$(env_get ARTEX_SANDBOX_IMAGE "$file")"
   if is_rollback_image_ref "$cur"; then
     up="$(env_get ARTEX_UPSTREAM_SANDBOX_IMAGE "$file")"
-    env_set ARTEX_SANDBOX_IMAGE "${up:-ruoji6/artex-sandbox:latest}" "$file"
+    env_set ARTEX_SANDBOX_IMAGE "${up:-stu0leasec/artex-pro-max-sandbox:latest}" "$file"
   fi
   cur="$(env_get ARTEX_TAG "$file")"
   if is_snapshot_tag "$cur"; then
@@ -385,15 +385,83 @@ EOF
   [ "$patch" -lt 36 ]
 }
 
+# 二开镜像仓库自 v0.3.40 起发布到 Docker Hub；仅在目标 tag 可用时，
+# 才把 .env 里遗留的上游仓库切换过来，避免把旧 tag 换成不存在的镜像。
+is_fork_supported_tag(){
+  local raw="${1#v}" major minor patch
+  case "$raw" in
+    ""|latest) return 0 ;;
+  esac
+  printf '%s' "$raw" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || return 1
+  IFS=. read -r major minor patch <<EOF
+$raw
+EOF
+  [ "$major" -gt 0 ] && return 0
+  [ "$minor" -gt 3 ] && return 0
+  [ "$minor" -eq 3 ] && [ "$patch" -ge 40 ] && return 0
+  return 1
+}
+
+# 把 .env 中仍指向上游的默认镜像仓库迁移到二开仓库；用户自定义的仓库保持不变。
+migrate_upstream_images(){
+  local file="${1:-.env}" tag cur changed=0
+  tag="$(env_get ARTEX_TAG "$file")"
+  is_fork_supported_tag "$tag" || return 0
+  cur="$(env_get ARTEX_IMAGE "$file")"
+  if [ "$cur" = "ruoji6/artex" ]; then
+    env_set ARTEX_IMAGE "stu0leasec/artex-pro-max" "$file"
+    changed=1
+  fi
+  cur="$(env_get ARTEX_GATEWAY_IMAGE "$file")"
+  if [ "$cur" = "ruoji6/artex-gateway" ]; then
+    env_set ARTEX_GATEWAY_IMAGE "stu0leasec/artex-pro-max-gateway" "$file"
+    changed=1
+  fi
+  cur="$(env_get ARTEX_SANDBOX_IMAGE "$file")"
+  case "$cur" in
+    ruoji6/artex-sandbox|ruoji6/artex-sandbox:latest)
+      env_set ARTEX_SANDBOX_IMAGE "stu0leasec/artex-pro-max-sandbox:latest" "$file"
+      changed=1 ;;
+  esac
+  [ "$changed" -eq 1 ] && ok_l "已将遗留的上游镜像仓库切换为二开镜像（stu0leasec/*）" \
+                              "Switched legacy upstream image repos to the fork images (stu0leasec/*)"
+  return 0
+}
+
+# 透明网关依赖 Linux 宿主机网络栈、/dev/net/tun 与 iptables。
+# Linux 部署默认启用 compose 的 gateway profile；Windows / macOS 下自动关闭，
+# 避免 Compose 反复拉起无法运行的 artex-gateway 容器。
+configure_gateway_host(){
+  local file="${1:-.env}" os_name cur kept="" p
+  os_name="$(uname -s 2>/dev/null || printf unknown)"
+  cur="$(env_get COMPOSE_PROFILES "$file")"
+  for p in $(printf '%s' "$cur" | tr ',' ' '); do
+    [ "$p" = "gateway" ] || kept="${kept:+$kept,}$p"
+  done
+  if [ "$os_name" = "Linux" ]; then
+    env_set COMPOSE_PROFILES "${kept:+$kept,}gateway" "$file"
+    env_set ARTEX_GATEWAY_ENABLED "true" "$file"
+    env_set ARTEX_SANDBOX_TRANSPARENT "true" "$file"
+    ok_l "已启用透明代理网关 artex-gateway（Linux）" \
+         "Enabled transparent gateway artex-gateway (Linux)"
+  else
+    env_set COMPOSE_PROFILES "$kept" "$file"
+    env_set ARTEX_GATEWAY_ENABLED "false" "$file"
+    env_set ARTEX_SANDBOX_TRANSPARENT "false" "$file"
+    warn_l "当前宿主机为 ${os_name}，未启用 artex-gateway（透明网关仅支持 Linux 宿主机）" \
+           "Host OS is ${os_name}; artex-gateway is disabled (the transparent gateway requires Linux)"
+  fi
+}
+
 prepare_env_for_docker(){
   local tag="${1:-}" file="${2:-.env}"
   init_base_env "$file"
   unpin_rollback_env "$file"
-  env_ensure ARTEX_IMAGE "ruoji6/artex" "$file"
-  env_ensure ARTEX_GATEWAY_IMAGE "ruoji6/artex-gateway" "$file"
-  env_ensure ARTEX_SANDBOX_IMAGE "ruoji6/artex-sandbox:latest" "$file"
+  env_ensure ARTEX_IMAGE "stu0leasec/artex-pro-max" "$file"
+  env_ensure ARTEX_GATEWAY_IMAGE "stu0leasec/artex-pro-max-gateway" "$file"
+  env_ensure ARTEX_SANDBOX_IMAGE "stu0leasec/artex-pro-max-sandbox:latest" "$file"
   env_set ARTEX_SANDBOX_MODE "docker" "$file"
-  env_ensure ARTEX_SANDBOX_TRANSPARENT "true" "$file"
+  configure_gateway_host "$file"
   env_ensure ARTEX_SANDBOX_ALLOW_NET_RAW "true" "$file"
   ensure_sandbox_subnet "$file"
 
@@ -456,6 +524,7 @@ prepare_env_for_docker(){
         ;;
     esac
   fi
+  migrate_upstream_images "$file"
 }
 
 # 从旧版 root 容器升级到非 root（uid 1000）沙箱时，为既有工作区补足写权限。
@@ -515,7 +584,7 @@ validate_sandbox_compose(){
            "Detected legacy single-container ${file} (missing docker-socket-proxy / artex-gateway / ARTEX_SANDBOX_MODE); continuing would leave ARTEX in local mode."
     warn_l "请先更新 ${file} 再重试（git 部署请先执行 git pull --ff-only；非 git 部署可执行）：" \
            "Update ${file} first and retry (run 'git pull --ff-only' for git clones, or for non-git deployments run):"
-    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/RuoJi6/ARTEX/%s/docker-compose.yml -o %s\n' \
+    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/stu0lea/ARTEX-PRO-MAX/%s/docker-compose.yml -o %s\n' \
       "$file" "$file" "$tag_hint" "$file" >&2
     die_l "已中止升级，避免误用旧版编排文件。" "Aborted to prevent running with an outdated compose file."
   fi
@@ -525,7 +594,7 @@ validate_sandbox_compose(){
            "Detected outdated ${file} using unauthenticated docker-socket-proxy; sync the latest ${file} before upgrading."
     warn_l "请先更新 ${file} 再重试（git 部署请先执行 git pull --ff-only；非 git 部署可执行）：" \
            "Update ${file} first and retry (run 'git pull --ff-only' for git clones, or for non-git deployments run):"
-    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/RuoJi6/ARTEX/%s/docker-compose.yml -o %s\n' \
+    printf '  cp %s %s.bak && curl -fsSL https://raw.githubusercontent.com/stu0lea/ARTEX-PRO-MAX/%s/docker-compose.yml -o %s\n' \
       "$file" "$file" "$tag_hint" "$file" >&2
     die_l "已中止升级，避免沿用不安全的 Docker 代理配置。" "Aborted to avoid running with an unhardened Docker proxy configuration."
   fi
@@ -746,7 +815,7 @@ create_deploy_snapshot(){
     fi
 
     sbx_ref="$(env_get ARTEX_SANDBOX_IMAGE .env)"
-    [ -n "$sbx_ref" ] || sbx_ref="ruoji6/artex-sandbox:latest"
+    [ -n "$sbx_ref" ] || sbx_ref="stu0leasec/artex-pro-max-sandbox:latest"
     if docker image inspect "$sbx_ref" >/dev/null 2>&1; then
       sbx_id="$(docker image inspect --format '{{.Id}}' "$sbx_ref" 2>/dev/null || true)"
       if snapshot_tag_image "$sbx_id" "artex-rollback/sandbox:${snap_id}"; then
@@ -878,8 +947,8 @@ restore_snapshot_images(){
   elif is_snapshot_tag "$cur_tag"; then
     # 快照里没有网关镜像（例如从无网关的旧版本升级失败）：依次尝试本机已有的
     # 当前目标版本、latest、以及任意一个本地网关镜像，避免 compose 去拉取/构建不存在的快照标签。
-    local gw_repo="${orig_gw:-ruoji6/artex-gateway}" fallback_gw="" cand
-    is_rollback_image_ref "$gw_repo" && gw_repo="ruoji6/artex-gateway"
+    local gw_repo="${orig_gw:-stu0leasec/artex-pro-max-gateway}" fallback_gw="" cand
+    is_rollback_image_ref "$gw_repo" && gw_repo="stu0leasec/artex-pro-max-gateway"
     for cand in \
       "$( [ -n "$orig_tag" ] && ! is_snapshot_tag "$orig_tag" && printf '%s:%s' "$gw_repo" "$orig_tag" )" \
       "${gw_repo}:latest" \
@@ -1002,8 +1071,8 @@ resolve_deploy_images(){
     imgs="$(docker compose -f "$compose_file" config --images 2>/dev/null | sed '/^[[:space:]]*$/d' || true)"
   fi
   if [ -z "$imgs" ]; then
-    artex_img="$(env_get ARTEX_IMAGE "$env_file")"; [ -n "$artex_img" ] || artex_img="ruoji6/artex"
-    gw_img="$(env_get ARTEX_GATEWAY_IMAGE "$env_file")"; [ -n "$gw_img" ] || gw_img="ruoji6/artex-gateway"
+    artex_img="$(env_get ARTEX_IMAGE "$env_file")"; [ -n "$artex_img" ] || artex_img="stu0leasec/artex-pro-max"
+    gw_img="$(env_get ARTEX_GATEWAY_IMAGE "$env_file")"; [ -n "$gw_img" ] || gw_img="stu0leasec/artex-pro-max-gateway"
     artex_tag="$(env_get ARTEX_TAG "$env_file")"; [ -n "$artex_tag" ] || artex_tag="latest"
     pg_img=""
     if [ -f "$compose_file" ]; then
@@ -1023,7 +1092,7 @@ resolve_deploy_images(){
     imgs="$(printf '%s\n%s:%s\n%s:%s\n' "$pg_img" "$artex_img" "$artex_tag" "$gw_img" "$artex_tag")"
   fi
   sbx_img="$(env_get ARTEX_SANDBOX_IMAGE "$env_file")"
-  [ -n "$sbx_img" ] || sbx_img="ruoji6/artex-sandbox:latest"
+  [ -n "$sbx_img" ] || sbx_img="stu0leasec/artex-pro-max-sandbox:latest"
   printf '%s\n%s\n' "$imgs" "$sbx_img" | awk 'NF && !seen[$0]++'
 }
 

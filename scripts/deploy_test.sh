@@ -48,6 +48,45 @@ pass "shell syntax checks"
 )
 pass "tag normalization and env helpers"
 
+# 2b. prepare_env_for_docker migrates legacy upstream images to the fork only for fork-supported tags
+(
+  cd "$TMP_DIR"
+  printf 'ARTEX_IMAGE=ruoji6/artex\nARTEX_GATEWAY_IMAGE=ruoji6/artex-gateway\nARTEX_SANDBOX_IMAGE=ruoji6/artex-sandbox:latest\nARTEX_TAG=latest\nPOSTGRES_PASSWORD=pw\n' > migrate.env
+  ( . "$REPO_ROOT/scripts/deploy-lib.sh"; prepare_env_for_docker "" migrate.env ) >/dev/null 2>&1
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_IMAGE migrate.env)" "stu0leasec/artex-pro-max" "legacy upstream control-plane image migrates to fork"
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_GATEWAY_IMAGE migrate.env)" "stu0leasec/artex-pro-max-gateway" "legacy upstream gateway image migrates to fork"
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_SANDBOX_IMAGE migrate.env)" "stu0leasec/artex-pro-max-sandbox:latest" "legacy upstream sandbox image migrates to fork"
+  printf 'ARTEX_IMAGE=ruoji6/artex\nARTEX_TAG=v0.3.39\nPOSTGRES_PASSWORD=pw\n' > oldtag.env
+  ( . "$REPO_ROOT/scripts/deploy-lib.sh"; prepare_env_for_docker "" oldtag.env ) >/dev/null 2>&1
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_IMAGE oldtag.env)" "ruoji6/artex" "tags without a fork image keep the upstream repo"
+  printf 'ARTEX_IMAGE=myregistry/artex\nARTEX_TAG=latest\nPOSTGRES_PASSWORD=pw\n' > custom.env
+  ( . "$REPO_ROOT/scripts/deploy-lib.sh"; prepare_env_for_docker "" custom.env ) >/dev/null 2>&1
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_IMAGE custom.env)" "myregistry/artex" "custom image repos are left untouched"
+)
+pass "legacy upstream image migration"
+
+# 2c. Linux enables the gateway profile; non-Linux drops it and disables transparent mode
+(
+  cd "$TMP_DIR"
+  mkdir -p fake-uname-linux fake-uname-darwin
+  printf '#!/bin/sh\nprintf "Linux\\n"\n' > fake-uname-linux/uname
+  printf '#!/bin/sh\nprintf "Darwin\\n"\n' > fake-uname-darwin/uname
+  chmod +x fake-uname-linux/uname fake-uname-darwin/uname
+
+  printf 'COMPOSE_PROFILES=foo,gateway,bar\nARTEX_SANDBOX_TRANSPARENT=false\n' > gw-linux.env
+  ( PATH="$TMP_DIR/fake-uname-linux:$PATH"; . "$REPO_ROOT/scripts/deploy-lib.sh"; configure_gateway_host gw-linux.env ) >/dev/null 2>&1
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get COMPOSE_PROFILES gw-linux.env)" "foo,bar,gateway" "Linux appends the gateway profile once"
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_GATEWAY_ENABLED gw-linux.env)" "true" "Linux enables the compose gateway switch"
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_SANDBOX_TRANSPARENT gw-linux.env)" "true" "Linux enables transparent mode"
+
+  printf 'COMPOSE_PROFILES=foo,gateway,bar\nARTEX_SANDBOX_TRANSPARENT=true\n' > gw-darwin.env
+  ( PATH="$TMP_DIR/fake-uname-darwin:$PATH"; . "$REPO_ROOT/scripts/deploy-lib.sh"; configure_gateway_host gw-darwin.env ) >/dev/null 2>&1
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get COMPOSE_PROFILES gw-darwin.env)" "foo,bar" "non-Linux drops only the gateway profile"
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_GATEWAY_ENABLED gw-darwin.env)" "false" "non-Linux disables the compose gateway switch"
+  assert_eq "$( . "$REPO_ROOT/scripts/deploy-lib.sh"; env_get ARTEX_SANDBOX_TRANSPARENT gw-darwin.env)" "false" "non-Linux disables transparent mode"
+)
+pass "gateway profile follows host OS"
+
 # 2b. Unit-test timezone-based language detection & script output switching
 (
   # shellcheck source=scripts/deploy-lib.sh
@@ -404,14 +443,14 @@ assert_contains "$STATE_STUB/docker.log" "compose -f docker-compose.yml stop -t 
 assert_contains "$STATE_STUB/docker.log" "exec -i cid-pg psql" "restored PG dump when --restore-db passed"
 pass "manual rollback + DB restore"
 
-# 3c. Post-rollback upgrade unpins artex-rollback/* back to upstream
+# 3c. Post-rollback upgrade unpins artex-rollback/* back to the pre-rollback repos
 printf 'ok\n' > "$STATE_STUB/health_mode"
 (
   cd "$WORK"
   ./update.sh --upgrade --tag v0.3.34 --skip-git-pull --yes
 )
 assert_eq "$(cd "$WORK" && . ./scripts/deploy-lib.sh && env_get ARTEX_IMAGE .env)" "ruoji6/artex" "post-rollback upgrade unpinned artex-rollback/* image"
-assert_eq "$(cd "$WORK" && . ./scripts/deploy-lib.sh && env_get ARTEX_GATEWAY_IMAGE .env)" "ruoji6/artex-gateway" "post-rollback upgrade unpinned gateway image"
+assert_eq "$(cd "$WORK" && . ./scripts/deploy-lib.sh && env_get ARTEX_GATEWAY_IMAGE .env)" "stu0leasec/artex-pro-max-gateway" "post-rollback upgrade restored the default gateway image"
 assert_eq "$(cd "$WORK" && . ./scripts/deploy-lib.sh && env_get ARTEX_TAG .env)" "v0.3.34" "post-rollback upgrade applied requested tag"
 pass "post-rollback upstream unpinning"
 
@@ -459,12 +498,12 @@ if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG= TZ=Asia/Shanghai ./update.sh --upgrade 
   fail "legacy 2-service docker-compose.yml should be rejected (zh)"
 fi
 assert_contains "$TMP_DIR/legacy-zh.err" "旧版单容器编排" "zh error mentions legacy compose"
-assert_contains "$TMP_DIR/legacy-zh.err" "RuoJi6/ARTEX/v0.3.35/docker-compose.yml" "zh error includes exact sync URL"
+assert_contains "$TMP_DIR/legacy-zh.err" "stu0lea/ARTEX-PRO-MAX/v0.3.35/docker-compose.yml" "zh error includes exact sync URL"
 if ( cd "$LEGACY_COMPOSE" && ARTEX_LANG= TZ=UTC ./update.sh --upgrade --tag v0.3.35 --skip-git-pull --yes 2>"$TMP_DIR/legacy-en.err" ); then
   fail "legacy 2-service docker-compose.yml should be rejected (en)"
 fi
 assert_contains "$TMP_DIR/legacy-en.err" "Detected legacy single-container" "en error mentions legacy compose"
-assert_contains "$TMP_DIR/legacy-en.err" "RuoJi6/ARTEX/v0.3.35/docker-compose.yml" "en error includes exact sync URL"
+assert_contains "$TMP_DIR/legacy-en.err" "stu0lea/ARTEX-PRO-MAX/v0.3.35/docker-compose.yml" "en error includes exact sync URL"
 pass "legacy docker-compose.yml rejection + compose snapshot backup"
 
 # 4. Sandbox subnet auto-selection (no manual .env editing required)

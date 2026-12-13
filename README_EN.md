@@ -110,14 +110,14 @@ The release workflow directly calls `demo.yml` because releases created with `GI
 ### Option 1: One-Click Install Script (Recommended)
 
 ```bash
-git clone https://github.com/RuoJi6/ARTEX.git
+git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
 cd ARTEX
 ./install.sh
 ```
 
 The script supports Docker deployment and local compilation:
 
-- **① Docker Deployment (Recommended)**: Uses `docker-compose.yml` (`postgres` + `docker-socket-proxy` + `artex` + `artex-gateway` TUN/netstack transparent gateway + dynamically spawned non-root `artex-sandbox` containers). Automatically populates `ARTEX_HOST_DATA_DIR`, `ARTEX_GATEWAY_TOKEN`, and a random `POSTGRES_PASSWORD`.
+- **① Docker Deployment (Recommended)**: Uses `docker-compose.yml` (`postgres` + `docker-socket-proxy` + `artex` + dynamically spawned non-root `artex-sandbox` containers); on Linux it also enables `artex-gateway` (TUN/netstack transparent gateway). Automatically populates `ARTEX_HOST_DATA_DIR`, `ARTEX_GATEWAY_TOKEN`, and a random `POSTGRES_PASSWORD`.
 - **② Local Build**: Choose database (existing PostgreSQL or spin one up with Docker) → generate `config.json` → compile single binary with embedded frontend → start.
 
 Non-interactive installation is also supported:
@@ -127,17 +127,21 @@ Non-interactive installation is also supported:
 
 Once started, open **http://localhost:8787** (first visit redirects to `/setup` to set the administrator password).
 
+> Windows cannot run `./install.sh` / `./update.sh` directly (Bash scripts). Use Docker Desktop with the manual Compose flow below; keep `COMPOSE_PROFILES` empty and `ARTEX_GATEWAY_ENABLED=false` because the transparent gateway is Linux-only. A stale `ARTEX_SANDBOX_TRANSPARENT=true` in an older `.env` is ignored by Compose.
+
 ### Option 2: Docker Compose (Manual)
 
 ```bash
-git clone https://github.com/RuoJi6/ARTEX.git
+git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
 cd ARTEX
-cp .env.example .env          # Set POSTGRES_PASSWORD, ARTEX_HOST_DATA_DIR, ARTEX_GATEWAY_TOKEN
-docker compose up -d          # Starts postgres + docker-socket-proxy + artex + artex-gateway
+cp .env.example .env          # Set POSTGRES_PASSWORD, ARTEX_HOST_DATA_DIR (add COMPOSE_PROFILES=gateway / ARTEX_GATEWAY_TOKEN on Linux for the transparent gateway)
+docker compose up -d          # Starts postgres + docker-socket-proxy + artex (adds artex-gateway when its profile is enabled on Linux)
 # → http://localhost:8787
 ```
 
-All images support `linux/amd64` and `linux/arm64`: `ruoji6/artex:<tag>` + `ruoji6/artex-gateway:<tag>` + `ruoji6/artex-sandbox:<tag>` (default `latest`).
+> The transparent gateway (`artex-gateway`) requires a Linux host network stack and `/dev/net/tun` and is controlled by a Compose profile. On Linux, `./install.sh` / `./update.sh` set `COMPOSE_PROFILES=gateway` and `ARTEX_GATEWAY_ENABLED=true` automatically; for manual Compose deployments set both yourself. On Windows / macOS keep `COMPOSE_PROFILES` empty and `ARTEX_GATEWAY_ENABLED=false`.
+
+All images support `linux/amd64` and `linux/arm64`: `stu0leasec/artex-pro-max:<tag>` + `stu0leasec/artex-pro-max-gateway:<tag>` + `stu0leasec/artex-pro-max-sandbox:<tag>` (default `latest`).
 
 #### Memory & Process Protection
 
@@ -150,7 +154,7 @@ Remote MCP servers can use `http` (Streamable HTTP) or `sse` (legacy SSE) in Sys
 
 ### Option 3: Prebuilt Binaries (Releases)
 
-Download the archive for your platform from [Releases](https://github.com/RuoJi6/ARTEX/releases). Extracting gives `artex` + `start.sh` (`start.bat` on Windows) + `skills/` + `config.example.json`. Choose `linux-arm64` for Linux ARM64 (including ARM64 Kali) or `linux-amd64` for x86_64:
+Download the archive for your platform from [Releases](https://github.com/stu0lea/ARTEX-PRO-MAX/releases). Extracting gives `artex` + `start.sh` (`start.bat` on Windows) + `skills/` + `config.example.json`. Choose `linux-arm64` for Linux ARM64 (including ARM64 Kali) or `linux-amd64` for x86_64:
 
 ```bash
 cp config.example.json config.json   # Configure database connection
@@ -304,13 +308,14 @@ Before every upgrade, the script automatically creates a rollback snapshot under
 ```bash
 cd ARTEX
 git pull                       # Update compose / scripts (optional)
-docker compose pull && docker pull "${ARTEX_SANDBOX_IMAGE:-ruoji6/artex-sandbox:latest}"
+docker compose pull && docker pull "${ARTEX_SANDBOX_IMAGE:-stu0leasec/artex-pro-max-sandbox:latest}"
 docker compose up -d --remove-orphans
 ```
+> On Linux, keep `COMPOSE_PROFILES=gateway` and `ARTEX_GATEWAY_ENABLED=true` in `.env` to retain the transparent gateway (`./update.sh` maintains these automatically). On Windows / macOS keep `COMPOSE_PROFILES` empty and `ARTEX_GATEWAY_ENABLED=false`.
 
 ### Option 4: Prebuilt Binaries (Releases)
 
-Download the new zip from [Releases](https://github.com/RuoJi6/ARTEX/releases), stop the running process, overwrite `artex` and `skills/` (keeping `config.json` and `data/`), and restart:
+Download the new zip from [Releases](https://github.com/stu0lea/ARTEX-PRO-MAX/releases), stop the running process, overwrite `artex` and `skills/` (keeping `config.json` and `data/`), and restart:
 
 ```bash
 cp -r <extracted-dir>/skills ./ && cp <extracted-dir>/artex ./

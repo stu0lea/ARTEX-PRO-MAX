@@ -118,7 +118,7 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 	}
 	image := strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_IMAGE"))
 	if image == "" {
-		image = "ruoji6/artex-sandbox:latest"
+		image = "stu0leasec/artex-pro-max-sandbox:latest"
 	}
 	network := strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_NETWORK"))
 	if network == "" {
@@ -144,7 +144,8 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 		HostDataDir:        filepath.Clean(hostDataDir),
 		ProxyURL:           strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_PROXY_URL")),
 		CACertPath:         strings.TrimSpace(caCertPath),
-		TransparentGateway: envBool("ARTEX_SANDBOX_TRANSPARENT", true),
+		// 透明网关仅在 Linux + artex-gateway 下可用，默认关闭，由部署环境显式开启。
+		TransparentGateway: envBool("ARTEX_SANDBOX_TRANSPARENT", false),
 		GatewayDNSIP:       strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_DNS")),
 		MemoryMB:           envInt("ARTEX_SANDBOX_MEMORY_MB", 2048, 256),
 		CPUs:               envFloat("ARTEX_SANDBOX_CPUS", 2.0, 0.25),
