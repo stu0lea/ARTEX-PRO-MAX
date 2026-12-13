@@ -5,43 +5,43 @@
 
 ## 版本号
 
-- 上游标签原样保留，不改名、不移动。
-- 二次开发发布使用独立的三段式版本线 `v1.x.y`。首个发布为 `v1.0.0`，其二次开发
-  起点是上游 `v0.3.35`，发布基线是上游 `v0.3.39`。
-- 合并上游新版本发布次版本号（`v1.1.0`）；自带新功能发布次版本号（`v1.2.0`）；
-  缺陷修复发布修订号（`v1.1.1`）。
-- 上游基线写在带注记标签的说明和 `CHANGELOG.md` 对应小节的首行，例如：
+- 二次开发版本线从分叉点 `v0.3.35` 起算，之后按自己的节奏递增：常规发布
+  `v0.3.36`、`v0.3.37`…；改动跨度大时升次版本号，如 `v0.4.0`。
+- 版本号是本项目自己的计数。上游标签不再导入本仓库，所以本仓库的 `v0.3.36`
+  与上游同名标签没有对应关系，真实基线以 `CHANGELOG.md` 和 tag 注记为准。
+- 上游基线写在 tag 注记的第一句，例如：
 
   ```bash
-  git tag -a v1.1.0 -m "upstream base: v0.3.40"
+  git tag -a v0.3.36 -m "upstream main @ c556195 (v0.3.39+c556195)"
   ```
 
 ## 分支
 
 | 分支 | 用途 |
 | --- | --- |
-| `main` | 上游镜像，只快进到上游标签，不在其上提交 |
-| `dev-<上游版本>` | 二次开发主线，例如 `dev-0.3.39` |
+| `main` | 上游镜像，只快进到 `upstream/main`，不在其上提交 |
+| `dev-0.3.39` | 二次开发主线 |
 | `feat/*`、`fix/*` | 从开发主线拉出的短期分支，通过 PR 回合 |
 
-上游发布新版本时，从上游标签新开一条开发主线，再把上一条主线合进来：
+上游有更新时，只合并 `upstream/main`：
 
 ```bash
-git fetch upstream --tags
-git switch -c dev-0.3.40 v0.3.40
-git merge upstream/main   # 上游在发布后还提交过补丁时，先把这些补丁带进来
-git merge dev-0.3.39   # 冲突集中在这里处理
+git fetch upstream main --no-tags
+git merge upstream/main
 ```
 
 ## 同步注意
 
-- 分支和标签都要拉（`git fetch upstream --tags --prune`）：标签用来标定"基于哪个
-  正式版"，分支用来拿发布后的补丁提交。上游的 `main` 在打标签后仍会前进，例如
-  `v0.3.39` 之后还有 `c556195`。
-- 合并以 `upstream/main` 为准（它包含标签之后的热修复），并在 `CHANGELOG.md`
-  写明基线标签，必要时补上额外提交号或 SHA。
-- 不要复用上游已用过的版本号（如 `v0.3.40`），否则同仓库内两个来源的同名标签
-  无法共存，`git fetch upstream --tags` 会冲突。
+- 只跟 `upstream/main`，不要 `--tags`：上游标签会占用你正在使用的 `v0.3.x`
+  号段，同一仓库里两个来源的同名标签会互相阻碍。
+- 本机保留了改造前的上游标签备份（`refs/upstream-tags/v0.3.*`，不随 push
+  上传），需要对照某个正式版时直接引用，例如
+  `git diff refs/upstream-tags/v0.3.39`。
+- 需要补拉上游某条历史标签时，指定到备份命名空间即可，不会与发布标签冲突：
+
+  ```bash
+  git fetch upstream +refs/tags/v0.3.39:refs/upstream-tags/v0.3.39
+  ```
 
 ## 发布
 
@@ -49,8 +49,8 @@ git merge dev-0.3.39   # 冲突集中在这里处理
 2. 打带注记标签并推送：
 
    ```bash
-   git tag -a v1.1.0 -m "upstream base: v0.3.40"
-   git push origin v1.1.0
+   git tag -a v0.3.36 -m "upstream main @ <sha>"
+   git push origin v0.3.36
    ```
 
 3. `.github/workflows/release.yml` 会构建五个平台的程序包与 Docker 镜像，并发布
