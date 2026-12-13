@@ -380,6 +380,9 @@ const (
 	defaultWebSearchBackend = "ddgs"
 	// deepSeekWebSearchBackend calls DeepSeek's independent web-search API.
 	deepSeekWebSearchBackend = "deepseek"
+	// qwenWebSearchBackend uses ARTEX's own tool against the active LLM profile's
+	// OpenAI-compatible Responses endpoint (see agent/qwen_search.go).
+	qwenWebSearchBackend = "qwen"
 	// defaultWorkers is the concurrent work-agent count when the setting is unset.
 	defaultWorkers = 3
 	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
@@ -852,8 +855,9 @@ func (m *Manager) SetLLMPoolBindFallback(on bool) error {
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the
-// backend ("ddgs" | "brave-free" | "tavily"), the Brave API key, the Tavily API
-// key (each empty unless set), and the dedicated egress proxy (empty = direct).
+// backend ("ddgs" | "brave-free" | "tavily" | "deepseek" | "qwen"), the Brave API
+// key, the Tavily API key (each empty unless set), and the dedicated egress proxy
+// (empty = direct).
 func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -861,6 +865,7 @@ func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy stri
 	if backend == "" {
 		backend = defaultWebSearchBackend
 	}
+	backend = resolveWebSearchBackend(backend)
 	return m.webSearchOn, backend, m.braveKey, m.tavilyKey, m.webSearchProxy
 }
 
@@ -878,11 +883,49 @@ func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
 	if on && backend == deepSeekWebSearchBackend && m.deepSeekSearchKey() == "" {
 		on = false
 	}
+	qwenBase, qwenKey, qwenModel := "", "", ""
+	if backend == qwenWebSearchBackend {
+		qwenBase, qwenKey, qwenModel = m.qwenSearchCreds()
+		// A stale qwen backend (e.g. saved before the active model changed) must
+		// not register a tool that would call the endpoint with a non-Qwen model.
+		if on && (qwenBase == "" || qwenKey == "" || !agent.QwenModelSupported(qwenModel)) {
+			on = false
+		}
+	}
 	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
 	if backend == deepSeekWebSearchBackend {
 		o.DeepSeekAPIKey = m.deepSeekSearchKey()
 	}
+	if backend == qwenWebSearchBackend {
+		o.QwenBaseURL, o.QwenAPIKey, o.QwenModel = qwenBase, qwenKey, qwenModel
+	}
 	return o
+}
+
+// qwenSearchCreds borrows the globally active LLM profile: Qwen's hosted
+// web_search needs the profile's OpenAI-compatible base URL, key and model.
+// ARTEX sends no reasoning field, leaving thinking at the provider default.
+func (m *Manager) qwenSearchCreds() (base, key, model string) {
+	if m.pg == nil {
+		return "", "", ""
+	}
+	p, err := m.pg.ActiveProfile()
+	if err != nil || p == nil {
+		return "", "", ""
+	}
+	return strings.TrimSpace(p.BaseURL), strings.TrimSpace(p.APIKey), strings.TrimSpace(p.Model)
+}
+
+// resolveWebSearchBackend maps saved backend names left by the fork-based build
+// onto their ARTEX equivalents. Stock names pass through unchanged.
+func resolveWebSearchBackend(backend string) string {
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "openai-search":
+		// The earlier norma fork called this OpenAI Responses search backend
+		// openai-search; it is the same protocol as Qwen's hosted search.
+		return qwenWebSearchBackend
+	}
+	return backend
 }
 
 func (m *Manager) deepSeekSearchKey() string {
@@ -903,6 +946,7 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, pro
 	if backend == "" {
 		backend = defaultWebSearchBackend
 	}
+	backend = resolveWebSearchBackend(backend)
 	if err := m.pg.SetBool(settingWebSearchOn, on); err != nil {
 		return err
 	}

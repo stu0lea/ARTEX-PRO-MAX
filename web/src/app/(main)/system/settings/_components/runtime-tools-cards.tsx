@@ -18,6 +18,24 @@ import type { LLMProfile, Settings, WorkerPool } from "@/lib/types";
 
 import { SettingRow, SettingsSectionCard } from "./settings-primitives";
 
+// Mirrors agent.QwenModelSupported; used to check Qwen search against the
+// active profile's model. Accepts provider-qualified ids such as "Qwen/Qwen3-Max".
+function isQwenModel(model: string): boolean {
+  let m = model.trim().toLowerCase();
+  const slash = m.lastIndexOf("/");
+  if (slash >= 0) {
+    m = m.slice(slash + 1).trim();
+  }
+  if (!m.startsWith("qwen")) {
+    return false;
+  }
+  if (m.length === "qwen".length) {
+    return true;
+  }
+  const first = m["qwen".length];
+  return first === "-" || first === "_" || first === "." || first === ":" || (first >= "0" && first <= "9");
+}
+
 export function WorkersCard({
   loaded,
   settingsLoaded,
@@ -305,6 +323,7 @@ export function PythonInterpreterCard({
 export function WebSearchCard({
   loaded,
   settings,
+  activeModel,
   onSettingsUpdated,
 }: {
   loaded: boolean;
@@ -316,6 +335,8 @@ export function WebSearchCard({
     deepSeekKeySet: boolean;
     proxy: string;
   };
+  // Model name of the active LLM profile; used only to check Qwen search.
+  activeModel: string;
   onSettingsUpdated: (s: Settings) => void;
 }) {
   const { t } = useLiveTranslation();
@@ -331,6 +352,7 @@ export function WebSearchCard({
   const [savingDeepSeekKey, setSavingDeepSeekKey] = React.useState(false);
   const [savingProxy, setSavingProxy] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
+  const qwenReady = isQwenModel(activeModel);
 
   React.useEffect(() => {
     setWebSearch(settings.enabled);
@@ -469,6 +491,12 @@ export function WebSearchCard({
               value={backend}
               disabled={!loaded || saving}
               onValueChange={(v) => {
+                if (v === "qwen" && !qwenReady) {
+                  toast.error(
+                    t("settings.qwenModelMismatch", { model: activeModel || t("settings.qwenModelUnset") }),
+                  );
+                  return;
+                }
                 setBackend(v);
                 saveWebSearch({ web_search_backend: v });
               }}
@@ -481,6 +509,7 @@ export function WebSearchCard({
                 <SelectItem value="brave-free">{t("settings.braveOption")}</SelectItem>
                 <SelectItem value="tavily">{t("settings.tavilyOption")}</SelectItem>
                 <SelectItem value="deepseek">{t("settings.deepSeekOption")}</SelectItem>
+                <SelectItem value="qwen">{t("settings.qwenOption")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -516,6 +545,19 @@ export function WebSearchCard({
                   {t("settings.save")}
                 </Button>
               </div>
+            </div>
+          ) : null}
+
+          {backend === "qwen" ? (
+            <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/30 p-3">
+              <p className="font-medium text-sm">{t("settings.qwenSearch")}</p>
+              <p className="text-muted-foreground text-xs leading-relaxed">{t("settings.qwenHelp")}</p>
+              {!qwenReady ? (
+                <p className="text-amber-500 text-xs leading-relaxed">
+                  {t("settings.qwenModelMismatch", { model: activeModel || t("settings.qwenModelUnset") })}
+                </p>
+              ) : null}
+              <p className="text-muted-foreground text-xs leading-relaxed">{t("settings.qwenNetworkHelp")}</p>
             </div>
           ) : null}
 

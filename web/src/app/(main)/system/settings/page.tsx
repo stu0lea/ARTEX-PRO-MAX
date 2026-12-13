@@ -362,6 +362,7 @@ export default function SystemSettingsPage() {
       render: () => (
         <WebSearchCard
           loaded={loaded}
+          activeModel={llmProfiles.find((profile) => profile.is_default)?.model ?? ""}
           settings={{
             enabled: state.webSearch,
             backend: state.backend,

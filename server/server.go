@@ -4831,6 +4831,20 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			_, _, _, _, savedSearchProxy := s.m.WebSearch()
 			req.WebSearchProxy = &savedSearchProxy
 		}
+		// Qwen search reuses the active LLM profile, so it can only be saved when
+		// that profile is a Qwen model behind the Responses endpoint. Reject the
+		// write instead of persisting a backend that can never run.
+		if resolveWebSearchBackend(strings.TrimSpace(backend)) == qwenWebSearchBackend {
+			_, _, model := s.m.qwenSearchCreds()
+			if !agent.QwenModelSupported(model) {
+				name := strings.TrimSpace(model)
+				if name == "" {
+					name = "未配置"
+				}
+				writeErr(w, 400, "千问搜索需要当前激活的 LLM 是 Qwen 模型（Responses 接口），当前模型是 "+name+"。请在 LLM 配置中把 Qwen Responses 模型设为激活配置。")
+				return
+			}
+		}
 		if err := s.m.SetWebSearch(on, backend, req.BraveKey, req.TavilyKey, req.WebSearchProxy); err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -4917,6 +4931,7 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Backend) != "" {
 		backend = req.Backend
 	}
+	backend = resolveWebSearchBackend(backend)
 	// Proxy is taken from the form as-is (empty = direct), so testing reflects exactly
 	// what's shown — including an intentional "clear proxy to test direct" before saving.
 	proxy := strings.TrimSpace(req.Proxy)
@@ -4932,6 +4947,25 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 	deepSeekKey := s.m.deepSeekSearchKey()
 	if strings.TrimSpace(req.DeepSeekSearchKey) != "" {
 		deepSeekKey = strings.TrimSpace(req.DeepSeekSearchKey)
+	}
+	// 千问由 ARTEX 自建工具执行，走和 Agent 完全相同的 Responses + web_search 路径。
+	if backend == qwenWebSearchBackend {
+		base, key, model := s.m.qwenSearchCreds()
+		// The probe is a single bare search, not a research pass; keep it short
+		// so the settings test reports back quickly.
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		count, err := agent.QwenSearchProbe(ctx, base, key, model, proxy, "Qwen 官方网址", 3)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error(), "backend": backend})
+			return
+		}
+		if count == 0 {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "搜索返回 0 条结果（可能被限流或代理不通）", "backend": backend})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "count": count, "backend": backend})
+		return
 	}
 	cfg := actool.WebSearchConfig{Backend: backend, BraveAPIKey: braveKey, TavilyAPIKey: tavilyKey, Proxy: proxy}
 	// Hard cap so a slow/blocked proxy can't hang the request.

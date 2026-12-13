@@ -31,7 +31,8 @@ import (
 // WebSearchOpts is the web-search backend selection the server pushes into each
 // agent (planner/worker/main). Enabled=false leaves the web_search tool off.
 // Backend is "ddgs" (no key), "brave-free" (BraveKey required), "tavily"
-// (TavilyKey required), or "deepseek" (uses DeepSeek's independent Search API).
+// (TavilyKey required), "deepseek" (uses DeepSeek's independent Search API), or
+// "qwen" (ARTEX's own Responses web_search tool, see qwen_search.go).
 // Proxy is a dedicated egress proxy for the search request (http/https/socks5),
 // independent of the traffic-recording MITM proxy — set it when the search endpoint
 // is only reachable via a VPN/SOCKS proxy. Empty = direct.
@@ -42,6 +43,13 @@ type WebSearchOpts struct {
 	TavilyKey      string
 	Proxy          string
 	DeepSeekAPIKey string
+	// Qwen* come from the globally active LLM profile; the Qwen backend borrows
+	// its OpenAI-compatible Responses endpoint and model to run hosted web_search.
+	QwenBaseURL string
+	QwenAPIKey  string
+	QwenModel   string
+	// Thinking is left to the provider default: ARTEX sends no reasoning field
+	// so Qwen keeps its own think behavior for hosted search.
 }
 
 type Worker struct {
@@ -473,7 +481,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Provider:        w.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           append(tools, deepSeekTools(w.webSearch)...),
+		Tools:           append(append(tools, deepSeekTools(w.webSearch)...), qwenSearchTools(w.webSearch)...),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -483,7 +491,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebFetchProxy:  webFetchProxy,
 		WebFetchCACert: w.proxyCACert,
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:    w.webSearch.Enabled && w.webSearch.Backend != "deepseek",
+		EnableWebSearch:    w.webSearch.Enabled && w.webSearch.Backend != "deepseek" && w.webSearch.Backend != qwenSearchBackend,
 		WebSearchBackend:   w.webSearch.Backend,
 		BraveSearchAPIKey:  w.webSearch.BraveKey,
 		TavilySearchAPIKey: w.webSearch.TavilyKey,

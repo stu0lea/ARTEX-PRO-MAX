@@ -425,6 +425,21 @@ export const settingsMessages = {
   "settings.braveOption": ["Brave（免费版 · 需 Key）", "Brave (free tier · key required)"],
   "settings.tavilyOption": ["Tavily（需 Key）", "Tavily (key required)"],
   "settings.deepSeekOption": ["DeepSeek（官方）", "DeepSeek (official)"],
+  "settings.qwenOption": ["千问 Qwen（服务端联网）", "Qwen (server-side web search)"],
+  "settings.qwenSearch": ["千问 联网搜索", "Qwen web search"],
+  "settings.qwenModelUnset": ["未配置", "not set"],
+  "settings.qwenModelMismatch": [
+    "当前激活的 LLM 模型是 {{model}}，不是 Qwen，千问搜索不会生效。请在 LLM 配置中把 Qwen Responses 模型设为激活配置。",
+    "The active LLM model is {{model}}, not a Qwen model, so Qwen search will not work. Set a Qwen Responses model as the active profile in LLM settings.",
+  ],
+  "settings.qwenHelp": [
+    "复用当前激活的 LLM 配置调用千问 OpenAI 兼容的 Responses 接口，由服务端执行多轮 web_search，并用 web_extractor 抓取正文核实，无需单独填写 Key。适用于 Qwen Responses 接口的模型，例如 qwen3.7-plus、qwen3.6-plus、qwen3.5-plus、qwen3.6-flash、qwen3.5-flash、qwen3.7-max（以百炼文档为准）。ARTEX 不额外传思考强度，使用千问服务端的默认思考行为；返回研究结论、汇总后的来源链接，以及实际精读的页面。",
+    "Calls Qwen’s OpenAI-compatible Responses API with the active LLM profile and runs multi-round web_search server-side, using web_extractor to read pages in depth; no separate key is needed. Intended for models on the Qwen Responses API, for example qwen3.7-plus, qwen3.6-plus, qwen3.5-plus, qwen3.6-flash, qwen3.5-flash or qwen3.7-max (see the Bailian docs for the current list). ARTEX sends no reasoning strength and uses Qwen’s server-side thinking default, then returns the research answer, the aggregated sources, and the pages actually read.",
+  ],
+  "settings.qwenNetworkHelp": [
+    "搜索请求由 ARTEX 服务端发出。来源链接取自网关实际访问的页面；研究结论与抓取内容由模型生成，细节仍请用 WebFetch 核对。",
+    "ARTEX sends the request from the server. Source links come from pages the gateway actually visited; the research answer and extracted content are model-generated, so verify details with WebFetch.",
+  ],
   "settings.deepSeekSearch": ["DeepSeek 联网搜索", "DeepSeek web search"],
   "settings.deepSeekHelp": [
     "通过 DeepSeek 独立 Search / Fetch API 提供搜索与网页提取，使用当前 Agent 选择的模型生成查询和整理结果。",
@@ -860,8 +875,8 @@ export const settingsMessages = {
     "This is the master switch and provider configuration for web search. Once enabled, you can turn on web_search in each Agent’s settings. It returns titles, links and summaries; WebFetch retrieves page content. Web search is independent of traffic capture and does not use the capture proxy.",
   ],
   "settings.searchProviderHelp": [
-    "来源可选 DuckDuckGo（ddgs）（无需 Key）、Brave（免费版）（需填写 Brave API Key）、Tavily（需填写 Tavily API Key）或 DeepSeek（需单独配置 Search API Key）。总开关关闭时，各 Agent 的网络搜索开关不可用。",
-    "Choose DuckDuckGo (ddgs, no key required), Brave (free tier, Brave API key required), Tavily (Tavily API key required), or DeepSeek (a separate Search API key is required). When the master switch is off, web search is unavailable to all Agents.",
+    "来源可选 DuckDuckGo（ddgs）（无需 Key）、Brave（免费版）（需填写 Brave API Key）、Tavily（需填写 Tavily API Key）、DeepSeek（需单独配置 Search API Key）或千问 Qwen（复用当前激活的 LLM 配置，需激活模型为 Qwen）。总开关关闭时，各 Agent 的网络搜索开关不可用。",
+    "Choose DuckDuckGo (ddgs, no key required), Brave (free tier, Brave API key required), Tavily (Tavily API key required), DeepSeek (a separate Search API key is required), or Qwen (reuses the active LLM profile and requires the active model to be a Qwen model). When the master switch is off, web search is unavailable to all Agents.",
   ],
   "settings.updateNetworkLoadFailed": [
     "读取更新网络设置失败：{{message}}",
