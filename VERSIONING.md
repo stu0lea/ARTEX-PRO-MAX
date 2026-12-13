@@ -27,15 +27,17 @@
 
 | 分支 | 用途 |
 | --- | --- |
-| `main` | 上游镜像，只快进到 `upstream/main`，不在其上提交 |
-| `dev-0.3.39` | 二次开发主线（上游基线 `v0.3.39`） |
-| `feat/*`、`fix/*` | 从开发主线拉出的短期分支，通过 PR 回合 |
+| `main` | 二次开发主线，始终是最新代码，默认分支 |
+| `upstream-main` | 上游镜像，只快进到 `upstream/main`，不在其上提交 |
+| `feat/*`、`fix/*` | 从 `main` 拉出的短期分支，通过 PR 回合 |
 
 上游有更新时，只合并 `upstream/main`：
 
 ```bash
 git fetch upstream main --no-tags
+git switch main
 git merge upstream/main
+git push origin upstream/main:upstream-main
 ```
 
 ## 同步注意
