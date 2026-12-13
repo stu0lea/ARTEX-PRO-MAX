@@ -212,7 +212,7 @@ Under **System Settings → System & Account → Backup & Migration**:
 
 Open **System Settings** (`/system/settings`) and use the **Version and Updates** card to check and install updates without logging into the server.
 
-Builds from this repository check the latest stable GitHub Release of this repository (`stu0lea/RuoJi6-ARTEX`), skipping drafts and pre-releases. Release tags continue from the fork point `v0.3.35` at this project's own pace (`v0.3.36`, `v0.3.37`, ...); they do not correspond to upstream tags with the same number, and the actual baseline is recorded in `CHANGELOG.md` and the tag annotation. Legacy upstream builds point to the original repository, so the first switch requires manually installing a build from this repository; after that, higher versions can be upgraded directly in the UI. Pushing to `main` or pushing a tag without publishing a GitHub Release does not produce an installable update.
+Builds from this repository check the latest stable GitHub Release of this repository (`stu0lea/RuoJi6-ARTEX`), skipping drafts and pre-releases. Upstream `v0.3.35`–`v0.3.39` keep their upstream tags and notes; this repository's first feature release is `v0.3.40`, after which it follows its own pace (`v0.3.41`, `v0.3.42`, ...). The actual baseline is recorded in `CHANGELOG.md` and the tag annotation. Legacy upstream builds point to the original repository, so the first switch requires manually installing a build from this repository; after that, higher versions can be upgraded directly in the UI. Pushing to `main` or pushing a tag without publishing a GitHub Release does not produce an installable update.
 
 Clicking **Update** downloads the platform package → verifies `SHA256SUMS` → smoke-tests the new binary with `-h` → stages `artex.new` → exits so `start.sh` / `start.bat` restarts and swaps the binary. The UI automatically waits for the new version and refreshes.
 
@@ -258,7 +258,7 @@ curl --fail http://127.0.0.1:8787/api/health
 docker compose logs --tail=50 artex
 ```
 
-Keep the original deployment directory and Compose project name so `./data`, `./skills`, and the PostgreSQL volume remain attached. After migration, ARTEX checks this repository's Releases for online updates (versions start at `v0.3.36`; current latest is `v0.3.39`).
+Keep the original deployment directory and Compose project name so `./data`, `./skills`, and the PostgreSQL volume remain attached. After migration, ARTEX checks this repository's Releases for online updates (the first feature release is `v0.3.40`, followed by this repository's own version sequence).
 
 For an initial binary-only migration of an existing ARM64 container (e.g. `artex-artex-1`), verify the downloaded zip against `SHA256SUMS`, back up `/app/artex`, and replace it:
 
