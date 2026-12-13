@@ -1,7 +1,7 @@
 # 版本管理（二次开发）
 
 本项目跟踪上游 [RuoJi6/ARTEX](https://github.com/RuoJi6/ARTEX)，二次开发在
-[stu0lea/RuoJi6-ARTEX](https://github.com/stu0lea/RuoJi6-ARTEX) 上进行。
+[stu0lea/ARTEX-PRO-MAX](https://github.com/stu0lea/ARTEX-PRO-MAX) 上进行。
 
 ## 版本号
 

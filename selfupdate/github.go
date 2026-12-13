@@ -18,7 +18,7 @@ import (
 //
 // 二次开发版跟踪本 fork 的 Release；与上游对齐靠 git 合并上游 tag 完成，
 // 不在运行时切换更新源。更换发布仓库时只改这一行。
-const Repo = "stu0lea/RuoJi6-ARTEX"
+const Repo = "stu0lea/ARTEX-PRO-MAX"
 
 // latestURL 是 GitHub 的"最新正式版"接口。它会自动跳过 prerelease 和 draft。
 const latestURL = "https://api.github.com/repos/" + Repo + "/releases/latest"
