@@ -114,7 +114,7 @@ Demo 只运行 `web/` 前端，构建时启用 `NEXT_PUBLIC_MOCK=1`，不需要 
 
 ```bash
 git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
-cd ARTEX
+cd ARTEX-PRO-MAX
 ./install.sh
 ```
 
@@ -136,7 +136,7 @@ cd ARTEX
 
 ```bash
 git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
-cd ARTEX
+cd ARTEX-PRO-MAX
 cp .env.example .env          # 填 POSTGRES_PASSWORD、ARTEX_HOST_DATA_DIR（Linux 需透明网关时再加 COMPOSE_PROFILES=gateway / ARTEX_GATEWAY_TOKEN）
 docker compose up -d          # 启动 postgres + docker-socket-proxy + artex（Linux 下 profile 启用后追加 artex-gateway）
 # → http://localhost:8787
@@ -304,7 +304,7 @@ curl --fail http://127.0.0.1:8787/api/health
 ### 方式二：一键升级与回滚脚本（推荐）
 
 ```bash
-cd ARTEX
+cd ARTEX-PRO-MAX
 ./update.sh
 ```
 
@@ -329,7 +329,7 @@ cd ARTEX
 ### 方式三：Docker Compose（手动）
 
 ```bash
-cd ARTEX
+cd ARTEX-PRO-MAX
 git pull                       # 更新 compose / 脚本（可选）
 docker compose pull && docker pull "${ARTEX_SANDBOX_IMAGE:-stu0leasec/artex-pro-max-sandbox:latest}"
 docker compose up -d --remove-orphans

@@ -111,7 +111,7 @@ The release workflow directly calls `demo.yml` because releases created with `GI
 
 ```bash
 git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
-cd ARTEX
+cd ARTEX-PRO-MAX
 ./install.sh
 ```
 
@@ -133,7 +133,7 @@ Once started, open **http://localhost:8787** (first visit redirects to `/setup` 
 
 ```bash
 git clone https://github.com/stu0lea/ARTEX-PRO-MAX.git
-cd ARTEX
+cd ARTEX-PRO-MAX
 cp .env.example .env          # Set POSTGRES_PASSWORD, ARTEX_HOST_DATA_DIR (add COMPOSE_PROFILES=gateway / ARTEX_GATEWAY_TOKEN on Linux for the transparent gateway)
 docker compose up -d          # Starts postgres + docker-socket-proxy + artex (adds artex-gateway when its profile is enabled on Linux)
 # → http://localhost:8787
@@ -297,7 +297,7 @@ Replacements live in the container's writable layer and are lost when recreating
 ### Option 2: One-Click Upgrade & Rollback Script (Recommended)
 
 ```bash
-cd ARTEX
+cd ARTEX-PRO-MAX
 ./update.sh
 ```
 
@@ -322,7 +322,7 @@ Before every upgrade, the script automatically creates a rollback snapshot under
 ### Option 3: Docker Compose (Manual)
 
 ```bash
-cd ARTEX
+cd ARTEX-PRO-MAX
 git pull                       # Update compose / scripts (optional)
 docker compose pull && docker pull "${ARTEX_SANDBOX_IMAGE:-stu0leasec/artex-pro-max-sandbox:latest}"
 docker compose up -d --remove-orphans
